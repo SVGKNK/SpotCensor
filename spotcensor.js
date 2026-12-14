@@ -1,0 +1,2121 @@
+// NAME: SpotCensor
+// AUTHOR: SpotCensor
+// DESCRIPTION: Standalone uncensored audio replacement for Spotify Desktop (FkCensorData 3300+ tracks + local files). Zero server required!
+
+(function SpotCensorMain() {
+  const VERSION = '2.2.0';
+  const FKCENSOR_LIST_URL = 'https://raw.githubusercontent.com/fcensor-data/FkCensorData/main/list_v2.json';
+  const FKCENSOR_README_URL = 'https://raw.githubusercontent.com/fcensor-data/FkCensorData/main/README.md';
+  const AAC_DECODER_URL = 'https://cdn.jsdelivr.net/npm/@wasm-audio-decoders/aac@0.0.1/dist/aac-decoder.min.js';
+  const DB_TTL_MS = 30 * 60 * 1000;
+  const MAX_CACHE_ENTRIES = 80; // ~500MB max cached MP3s in IndexedDB
+
+  const STORAGE_VOL_KEY = 'spotcensor:savedVolume';
+  const STORAGE_ENABLED_KEY = 'spotcensor:enabled';
+  const STORAGE_AUTO_KEY = 'spotcensor:autoMatch';
+  const STORAGE_BADGE_KEY = 'spotcensor:showBadge';
+  const STORAGE_OVERRIDES_KEY = 'spotcensor:overrides_v2';
+
+  if (
+    !window.Spicetify ||
+    !Spicetify.Player ||
+    !Spicetify.Platform ||
+    !Spicetify.Platform.PlaybackAPI ||
+    !Spicetify.ContextMenu ||
+    !Spicetify.PopupModal ||
+    !Spicetify.Playbar
+  ) {
+    setTimeout(SpotCensorMain, 300);
+    return;
+  }
+
+  if (window.__SPOTCENSOR_LOADED__) return;
+  window.__SPOTCENSOR_LOADED__ = true;
+
+  // ---------- Styles ----------
+  const STYLE_ID = 'spotcensor-styles';
+  if (!document.getElementById(STYLE_ID)) {
+    const style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = `
+      .sc-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        margin-left: 6px;
+        padding: 1px 6px;
+        width: fit-content;
+        max-width: max-content;
+        align-self: flex-start;
+        border-radius: 999px;
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        background: rgba(30, 215, 96, 0.16);
+        color: #1ed760;
+        border: 1px solid rgba(30, 215, 96, 0.45);
+        cursor: pointer;
+        vertical-align: middle;
+        line-height: 14px;
+        flex: 0 0 auto;
+        transition: background 0.15s ease, transform 0.15s ease;
+      }
+      .sc-badge:hover {
+        background: rgba(30, 215, 96, 0.28);
+        transform: scale(1.03);
+      }
+      .sc-badge-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #1ed760;
+        box-shadow: 0 0 6px #1ed760;
+      }
+      .sc-modal {
+        font-family: var(--font-family, inherit);
+        color: var(--spice-text, #fff);
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        min-width: 480px;
+        max-width: 100%;
+      }
+      .sc-card {
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        border-radius: 10px;
+        padding: 12px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .sc-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .sc-title-sm {
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--spice-subtext, #b3b3b3);
+      }
+      .sc-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .sc-pill.green { background: rgba(30,215,96,0.16); color: #1ed760; }
+      .sc-pill.yellow { background: rgba(255,193,7,0.16); color: #ffc107; }
+      .sc-pill.red { background: rgba(244,67,54,0.16); color: #ff6b6b; }
+      .sc-pill.gray { background: rgba(255,255,255,0.08); color: #b3b3b3; }
+      .sc-btn {
+        border: none;
+        border-radius: 999px;
+        padding: 7px 14px;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: opacity 0.15s ease, transform 0.1s ease;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .sc-btn:hover { opacity: 0.9; }
+      .sc-btn:active { transform: scale(0.97); }
+      .sc-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+      .sc-btn-primary { background: #1ed760; color: #000; }
+      .sc-btn-secondary { background: rgba(255,255,255,0.12); color: #fff; }
+      .sc-btn-danger { background: rgba(244,67,54,0.2); color: #ff6b6b; border: 1px solid rgba(244,67,54,0.35); }
+      .sc-input {
+        width: 100%;
+        box-sizing: border-box;
+        background: rgba(0,0,0,0.35);
+        border: 1px solid rgba(255,255,255,0.16);
+        border-radius: 8px;
+        padding: 8px 10px;
+        color: #fff;
+        font-size: 13px;
+        outline: none;
+      }
+      .sc-input:focus { border-color: #1ed760; }
+      .sc-tabs {
+        display: flex;
+        gap: 6px;
+        border-bottom: 1px solid rgba(255,255,255,0.1);
+        padding-bottom: 8px;
+      }
+      .sc-tab {
+        padding: 6px 12px;
+        border-radius: 8px;
+        background: transparent;
+        border: none;
+        color: var(--spice-subtext, #b3b3b3);
+        font-weight: 700;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .sc-tab.active {
+        background: rgba(255,255,255,0.12);
+        color: #fff;
+      }
+      .sc-results {
+        max-height: 230px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .sc-result-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 7px 10px;
+        border-radius: 8px;
+        background: rgba(255,255,255,0.04);
+      }
+      .sc-result-item:hover {
+        background: rgba(255,255,255,0.09);
+      }
+      .sc-result-meta {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        flex: 1;
+      }
+      .sc-result-cover {
+        width: 36px;
+        height: 36px;
+        border-radius: 4px;
+        object-fit: cover;
+        background: rgba(255,255,255,0.08);
+        flex-shrink: 0;
+      }
+      .sc-truncate {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .sc-sub {
+        font-size: 12px;
+        color: var(--spice-subtext, #b3b3b3);
+      }
+      .sc-widget-active svg { color: #1ed760 !important; filter: drop-shadow(0 0 5px rgba(30,215,96,0.55)); }
+      .sc-widget-loading svg { color: #ffc107 !important; }
+      .sc-widget-error svg { color: #ff6b6b !important; }
+      .sc-widget-off svg { opacity: 0.45; }
+    `;
+    document.head.appendChild(style);
+  }
+
+  // ---------- IndexedDB Storage (DB cache + Audio cache + User local files) ----------
+  const IDB_NAME = 'SpotCensorDB_v2';
+  let idbPromise = null;
+
+  function openIDB() {
+    if (idbPromise) return idbPromise;
+    idbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = e => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
+        if (!db.objectStoreNames.contains('audioCache')) db.createObjectStore('audioCache');
+        if (!db.objectStoreNames.contains('customAudio')) db.createObjectStore('customAudio');
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    return idbPromise;
+  }
+
+  async function idbGet(store, key) {
+    const db = await openIDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(store, 'readonly');
+      const req = tx.objectStore(store).get(key);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function idbPut(store, key, val) {
+    const db = await openIDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(store, 'readwrite');
+      const req = tx.objectStore(store).put(val, key);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function idbDelete(store, key) {
+    const db = await openIDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(store, 'readwrite');
+      const req = tx.objectStore(store).delete(key);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function idbClear(store) {
+    const db = await openIDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(store, 'readwrite');
+      const req = tx.objectStore(store).clear();
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function idbKeys(store) {
+    const db = await openIDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(store, 'readonly');
+      const req = tx.objectStore(store).getAllKeys();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  // ---------- Overrides & Settings ----------
+  function loadOverrides() {
+    try {
+      return JSON.parse(localStorage.getItem(STORAGE_OVERRIDES_KEY) || '{}') || {};
+    } catch {
+      return {};
+    }
+  }
+
+  let overrides = loadOverrides();
+  function saveOverrides() {
+    try {
+      localStorage.setItem(STORAGE_OVERRIDES_KEY, JSON.stringify(overrides));
+    } catch (e) {
+      console.error('[SpotCensor] Failed saving overrides:', e);
+    }
+  }
+
+  let enabled = localStorage.getItem(STORAGE_ENABLED_KEY) !== 'false';
+  let autoMatch = localStorage.getItem(STORAGE_AUTO_KEY) !== 'false';
+  let showBadge = localStorage.getItem(STORAGE_BADGE_KEY) === 'true';
+
+  // ---------- String Normalization & Matching (FkCensorData) ----------
+  function decodeHtmlEntities(str) {
+    if (!str) return '';
+    return str
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\\([\\`*_{}\[\]()#+\-.!|])/g, '$1');
+  }
+
+  function stripFeat(str) {
+    return str
+      .replace(/\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring|при\s+уч\.?|prod\.?|produced\s+by|remaster(?:ed)?|explicit|clean|radio\s+edit|uncensored|censored)[^\)\]]*[\)\]]/gi, ' ')
+      .replace(/\s+(?:feat\.?|ft\.?|featuring)\s+.+$/i, ' ');
+  }
+
+  function normalizeBase(str, keepWildcard = false) {
+    if (!str) return '';
+    let s = decodeHtmlEntities(String(str)).toLowerCase();
+    s = s.replace(/ё/g, 'е').replace(/’/g, "'").replace(/`/g, "'");
+    s = s.replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '');
+    s = keepWildcard ? s.replace(/[^\p{L}\p{N}*]+/gu, ' ') : s.replace(/[^\p{L}\p{N}]+/gu, ' ');
+    return s.replace(/\s+/g, ' ').trim();
+  }
+
+  const normalizeTitle = str => normalizeBase(stripFeat(String(str || '')), false);
+  const normalizeTitleWild = str => normalizeBase(stripFeat(String(str || '')), true);
+  const normalizeArtist = str => normalizeBase(String(str || ''), false);
+
+  function splitArtists(artistsInput) {
+    if (Array.isArray(artistsInput)) return artistsInput.map(a => String(a).trim()).filter(Boolean);
+    if (!artistsInput) return [];
+    return String(artistsInput)
+      .split(/,|;|&|\bfeat\.?\b|\bft\.?\b|\bx\b/i)
+      .map(a => a.trim())
+      .filter(Boolean);
+  }
+
+  function wildcardMatch(pattern, target) {
+    if (!pattern || !target) return false;
+    if (!pattern.includes('*')) return pattern === target;
+    const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*+/g, '.{1,4}?');
+    try {
+      return new RegExp(`^${escaped}$`, 'i').test(target);
+    } catch {
+      return false;
+    }
+  }
+
+  function titlesMatch(spTitle, fkTitle, fkRawTitle) {
+    const spFull = normalizeBase(spTitle, false);
+    const spClean = normalizeTitle(spTitle);
+    const fkFull = normalizeBase(fkTitle, false);
+    const fkClean = normalizeTitle(fkTitle);
+
+    if (!spClean || !fkClean) return 0;
+    if (spFull && fkFull && spFull === fkFull) return 100;
+    if (spClean === fkClean) return 95;
+
+    const spWild = normalizeTitleWild(spTitle);
+    const fkWild = normalizeTitleWild(fkTitle);
+    if (spWild.includes('*') && wildcardMatch(spWild, fkClean)) return 90;
+    if (fkWild.includes('*') && wildcardMatch(fkWild, spClean)) return 90;
+
+    if (fkRawTitle && fkRawTitle !== fkTitle) {
+      const rawClean = normalizeTitle(fkRawTitle);
+      const rawWild = normalizeTitleWild(fkRawTitle);
+      if (rawClean === spClean) return 92;
+      if (rawWild.includes('*') && wildcardMatch(rawWild, spClean)) return 88;
+      if (spWild.includes('*') && wildcardMatch(spWild, rawClean)) return 88;
+    }
+    return 0;
+  }
+
+  function artistsScore(spArtistsRaw, fkArtistsRaw) {
+    const spList = splitArtists(spArtistsRaw).map(normalizeArtist).filter(Boolean);
+    const fkList = splitArtists(fkArtistsRaw).map(normalizeArtist).filter(Boolean);
+    if (!spList.length || !fkList.length) return 0;
+
+    const spSet = new Set(spList);
+    const fkSet = new Set(fkList);
+    let exactHits = 0;
+    for (const a of spSet) if (fkSet.has(a)) exactHits++;
+    if (exactHits > 0) {
+      const ratio = exactHits / Math.max(spSet.size, fkSet.size);
+      return 60 + Math.round(ratio * 40) + (spList[0] === fkList[0] ? 20 : 0);
+    }
+
+    for (const sa of spList) {
+      if (sa.length < 3) continue;
+      for (const fa of fkList) {
+        if (fa.length < 3) continue;
+        if (sa.includes(fa) || fa.includes(sa)) return 55;
+      }
+    }
+    return 0;
+  }
+
+  function ensureHttps(u) {
+    if (!u) return '';
+    if (u.startsWith('http://') || u.startsWith('https://')) return u;
+    return 'https://' + u.replace(/^\/+/, '');
+  }
+
+  function parseReadmeCatalog(mdText) {
+    const catalog = new Map();
+    const lines = mdText.split(/\r?\n/);
+    let inTracks = false;
+    for (const line of lines) {
+      if (/^##\s+Подменяемые треки/i.test(line)) {
+        inTracks = true;
+        continue;
+      }
+      if (inTracks && /^##\s+/.test(line)) break;
+      if (!inTracks || !line.startsWith('|')) continue;
+
+      const trackMatch = line.match(/\[([^\]]+)\]\(https?:\/\/music\.yandex\.ru\/track\/(\d+)\)/);
+      if (!trackMatch) continue;
+      const title = decodeHtmlEntities(trackMatch[1].trim());
+      const ymId = trackMatch[2];
+      const coverMatch = line.match(/src="(https?:\/\/[^"]+)"/);
+      const coverUrl = coverMatch ? coverMatch[1] : '';
+
+      const artists = [];
+      const artistRegex = /\[([^\]]+)\]\(https?:\/\/music\.yandex\.ru\/artist\/\d+\)/g;
+      let m;
+      while ((m = artistRegex.exec(line)) !== null) {
+        artists.push(decodeHtmlEntities(m[1].trim()));
+      }
+      catalog.set(ymId, { title, artists, coverUrl });
+    }
+    return catalog;
+  }
+
+  // ---------- Database State ----------
+  const dbState = {
+    ready: false,
+    loading: false,
+    error: null,
+    updatedAt: 0,
+    tracksById: new Map(),
+    tracksList: [],
+    byNormTitle: new Map(),
+    totalAudioCount: 0,
+  };
+
+  function buildDbIndexes(tracksArray) {
+    const tracksById = new Map();
+    const byNormTitle = new Map();
+    const tracksWithMeta = [];
+
+    for (const t of tracksArray) {
+      tracksById.set(t.id, t);
+      if (t.title) {
+        tracksWithMeta.push(t);
+        const keys = new Set([
+          normalizeTitle(t.title),
+          normalizeBase(t.title, false),
+          t.readmeTitle ? normalizeTitle(t.readmeTitle) : '',
+        ].filter(Boolean));
+        for (const k of keys) {
+          if (!byNormTitle.has(k)) byNormTitle.set(k, []);
+          byNormTitle.get(k).push(t);
+        }
+      }
+    }
+
+    dbState.tracksById = tracksById;
+    dbState.tracksList = tracksWithMeta;
+    dbState.byNormTitle = byNormTitle;
+    dbState.totalAudioCount = tracksArray.length;
+    dbState.ready = true;
+  }
+
+  async function refreshDatabase(force = false) {
+    if (dbState.loading) return;
+
+    // 1. Instant load from IndexedDB cache
+    if (!dbState.ready && !force) {
+      try {
+        const cached = await idbGet('meta', 'fkcensorIndex');
+        if (cached && Array.isArray(cached.tracks) && cached.tracks.length > 0) {
+          buildDbIndexes(cached.tracks);
+          dbState.updatedAt = cached.updatedAt || 0;
+          console.log(`[SpotCensor] Loaded ${cached.tracks.length} tracks from local cache.`);
+          updateWidgetUI();
+          evaluateCurrentTrack(false);
+          if (Date.now() - dbState.updatedAt < DB_TTL_MS) return;
+        }
+      } catch (e) {
+        console.warn('[SpotCensor] Cache read failed:', e);
+      }
+    }
+
+    // 2. Fetch fresh catalog directly from GitHub
+    dbState.loading = true;
+    dbState.error = null;
+    updateWidgetUI();
+    try {
+      const [listRes, readmeRes] = await Promise.all([
+        fetch(FKCENSOR_LIST_URL),
+        fetch(FKCENSOR_README_URL),
+      ]);
+      if (!listRes.ok) throw new Error(`list_v2.json HTTP ${listRes.status}`);
+      if (!readmeRes.ok) throw new Error(`README.md HTTP ${readmeRes.status}`);
+
+      const [listData, readmeRaw] = await Promise.all([listRes.json(), readmeRes.text()]);
+      const readmeCatalog = parseReadmeCatalog(readmeRaw);
+      const tracksMap = new Map();
+
+      for (const src of listData.sources || []) {
+        const metaMap = src.tracks || {};
+        for (const storage of src.tracksStorages || []) {
+          const tmpl = storage.urlTemplate || '';
+          if (!tmpl) continue;
+          for (const item of storage.trackIds || []) {
+            let id, durationMs = 0, version = null;
+            if (typeof item === 'object' && item !== null) {
+              id = String(item.id);
+              durationMs = Number(item.durationMs || 0);
+              version = item.v || null;
+            } else {
+              id = String(item);
+            }
+            let audioUrl = ensureHttps(tmpl.replace('%%', id));
+            if (version) audioUrl += `?v=${version}`;
+
+            const extra = metaMap[id] || {};
+            const readmeInfo = readmeCatalog.get(id) || {};
+            const extraArtists = Array.isArray(extra.artists)
+              ? extra.artists.map(a => a && a.name).filter(Boolean)
+              : [];
+
+            tracksMap.set(id, {
+              id,
+              title: extra.title || readmeInfo.title || '',
+              readmeTitle: readmeInfo.title || '',
+              artists: extraArtists.length ? extraArtists : (readmeInfo.artists || []),
+              durationMs: durationMs || Number(extra.durationMs || 0),
+              audioUrl,
+              coverUrl: extra.coverUri
+                ? ensureHttps(extra.coverUri.replace('%%', '400x400'))
+                : (readmeInfo.coverUrl || ''),
+            });
+          }
+        }
+      }
+
+      const tracksArray = Array.from(tracksMap.values());
+      buildDbIndexes(tracksArray);
+      dbState.updatedAt = Date.now();
+      await idbPut('meta', 'fkcensorIndex', { updatedAt: dbState.updatedAt, tracks: tracksArray }).catch(() => {});
+      console.log(`[SpotCensor] Indexed ${tracksArray.length} tracks directly from FkCensorData.`);
+    } catch (err) {
+      dbState.error = err.message || String(err);
+      console.error('[SpotCensor] Failed loading FkCensorData:', err);
+    } finally {
+      dbState.loading = false;
+      updateWidgetUI();
+      evaluateCurrentTrack(false);
+    }
+  }
+
+  function autoMatchTrack({ title, artists, durationMs }) {
+    if (!dbState.ready || !title) return null;
+    const spClean = normalizeTitle(title);
+    const spFull = normalizeBase(title, false);
+    const hasWild = title.includes('*');
+
+    const candidateSet = new Set();
+    for (const key of [spClean, spFull]) {
+      if (key && dbState.byNormTitle.has(key)) {
+        for (const t of dbState.byNormTitle.get(key)) candidateSet.add(t);
+      }
+    }
+
+    if (candidateSet.size === 0 || hasWild) {
+      for (const t of dbState.tracksList) {
+        if (hasWild || t.title.includes('*') || (t.readmeTitle && t.readmeTitle.includes('*'))) {
+          if (titlesMatch(title, t.title, t.readmeTitle) > 0) candidateSet.add(t);
+        }
+      }
+    }
+
+    if (candidateSet.size === 0) return null;
+
+    let best = null;
+    let bestScore = -1;
+    const spDur = Number(durationMs || 0);
+
+    for (const cand of candidateSet) {
+      const tScore = titlesMatch(title, cand.title, cand.readmeTitle);
+      if (tScore <= 0) continue;
+      const aScore = artistsScore(artists, cand.artists);
+      if (aScore < 55) continue;
+
+      let durPenalty = 0;
+      if (spDur > 0 && cand.durationMs > 0) {
+        const diff = Math.abs(spDur - cand.durationMs);
+        if (diff > 25000) continue;
+        durPenalty = Math.min(25, diff / 1000);
+      }
+      const total = tScore + aScore - durPenalty;
+      if (total > bestScore) {
+        bestScore = total;
+        best = cand;
+      }
+    }
+    return best ? { track: best, score: Math.round(bestScore) } : null;
+  }
+
+  function searchDatabase(query, limit = 35) {
+    if (!dbState.ready) return [];
+    const q = normalizeBase(query, false);
+    if (!q) return dbState.tracksList.slice(0, limit);
+    const tokens = q.split(' ').filter(Boolean);
+    const results = [];
+    for (const t of dbState.tracksList) {
+      const hay = normalizeBase(`${t.artists.join(' ')} ${t.title} ${t.readmeTitle || ''} ${t.id}`, false);
+      if (tokens.every(tok => hay.includes(tok))) {
+        results.push(t);
+        if (results.length >= limit) break;
+      }
+    }
+    return results;
+  }
+
+  function resolveForSpotifyTrack({ uri, title, artists, durationMs }) {
+    const custom = uri ? overrides[uri] : null;
+    if (custom && custom.mode === 'disabled') {
+      return { matched: false, disabledByUser: true, override: custom };
+    }
+    if (custom) {
+      if (custom.mode === 'local' && custom.audioKey) {
+        return {
+          matched: true,
+          source: 'custom',
+          mode: 'local',
+          audioKey: custom.audioKey,
+          title: custom.title || title,
+          artists: custom.artist ? [custom.artist] : splitArtists(artists),
+          offsetMs: Number(custom.offsetMs || 0),
+          override: custom,
+        };
+      }
+      if (custom.mode === 'fk' && custom.ymTrackId) {
+        const fk = dbState.tracksById.get(String(custom.ymTrackId));
+        if (fk) {
+          return {
+            matched: true,
+            source: 'custom',
+            mode: 'fk',
+            ymTrackId: fk.id,
+            remoteAudioUrl: fk.audioUrl,
+            title: custom.title || fk.title,
+            artists: fk.artists,
+            coverUrl: fk.coverUrl,
+            durationMs: fk.durationMs,
+            offsetMs: Number(custom.offsetMs || 0),
+            override: custom,
+          };
+        }
+      }
+    }
+
+    if (!autoMatch) return { matched: false, autoMatchDisabled: true };
+    const auto = autoMatchTrack({ title, artists, durationMs });
+    if (!auto) return { matched: false };
+
+    const t = auto.track;
+    return {
+      matched: true,
+      source: 'fkcensor',
+      mode: 'fk',
+      score: auto.score,
+      ymTrackId: t.id,
+      remoteAudioUrl: t.audioUrl,
+      title: t.title,
+      artists: t.artists,
+      coverUrl: t.coverUrl,
+      durationMs: t.durationMs,
+      offsetMs: Number(custom?.offsetMs || 0),
+    };
+  }
+
+  // ---------- Audio Blob Loader, Sniffer & WASM AAC/fMP4 Decoder ----------
+  function sniffAudioMime(buf, fallbackName = '') {
+    const u8 = new Uint8Array(buf.slice(0, 16));
+    if (u8[0] === 0x66 && u8[1] === 0x4c && u8[2] === 0x61 && u8[3] === 0x43) return 'audio/flac';
+    if (u8[0] === 0x4f && u8[1] === 0x67 && u8[2] === 0x67 && u8[3] === 0x53) return 'audio/ogg';
+    if (u8[0] === 0x52 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x46) return 'audio/wav';
+    if (u8[4] === 0x66 && u8[5] === 0x74 && u8[6] === 0x79 && u8[7] === 0x70) return 'audio/mp4';
+    if (u8[0] === 0xff && (u8[1] & 0xf6) === 0xf0) return 'audio/aac';
+    const ext = fallbackName.split('.').pop()?.toLowerCase();
+    if (ext === 'flac') return 'audio/flac';
+    if (ext === 'ogg' || ext === 'opus') return 'audio/ogg';
+    if (ext === 'wav') return 'audio/wav';
+    if (ext === 'm4a') return 'audio/mp4';
+    if (ext === 'aac') return 'audio/aac';
+    return 'audio/mpeg';
+  }
+
+  let aacDecoderLoadPromise = null;
+  function ensureAacDecoderLoaded() {
+    if (window['aac-decoder']?.AACDecoder) return Promise.resolve(window['aac-decoder']);
+    if (aacDecoderLoadPromise) return aacDecoderLoadPromise;
+
+    aacDecoderLoadPromise = (async () => {
+      let code = null;
+      try {
+        const cached = await idbGet('meta', 'aacDecoderJs_0_0_1');
+        if (typeof cached === 'string' && cached.length > 50000) code = cached;
+      } catch {}
+
+      if (!code) {
+        const res = await fetch(AAC_DECODER_URL);
+        if (!res.ok) throw new Error(`AAC decoder fetch HTTP ${res.status}`);
+        code = await res.text();
+        idbPut('meta', 'aacDecoderJs_0_0_1', code).catch(() => {});
+      }
+
+      await new Promise((resolve, reject) => {
+        const blob = new Blob([code], { type: 'application/javascript; charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const s = document.createElement('script');
+        s.charset = 'UTF-8';
+        s.src = url;
+        s.onload = () => { URL.revokeObjectURL(url); resolve(); };
+        s.onerror = e => { URL.revokeObjectURL(url); reject(new Error('Failed loading AAC WASM script')); };
+        document.head.appendChild(s);
+      });
+
+      if (!window['aac-decoder']?.AACDecoder) throw new Error('AACDecoder export missing');
+      return window['aac-decoder'];
+    })().catch(err => {
+      aacDecoderLoadPromise = null;
+      throw err;
+    });
+    return aacDecoderLoadPromise;
+  }
+
+  function mp4ReadU32(b, o) { return (b[o] * 16777216) + ((b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]); }
+  function mp4ReadI32(b, o) { return (b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]; }
+  function mp4BoxType(b, o) { return String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]); }
+
+  function mp4ParseBoxes(buf, start, end) {
+    const out = [];
+    let pos = start;
+    while (pos + 8 <= end) {
+      let size = mp4ReadU32(buf, pos);
+      const type = mp4BoxType(buf, pos + 4);
+      let hdr = 8;
+      if (size === 1) {
+        size = mp4ReadU32(buf, pos + 8) * 4294967296 + mp4ReadU32(buf, pos + 12);
+        hdr = 16;
+      } else if (size === 0) {
+        size = end - pos;
+      }
+      if (size < hdr || pos + size > end) break;
+      out.push({ type, start: pos, dataStart: pos + hdr, end: pos + size });
+      pos += size;
+    }
+    return out;
+  }
+
+  function mp4FindBox(buf, start, end, target) {
+    const containers = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl', 'edts', 'mvex', 'moof', 'traf', 'dinf', 'udta']);
+    for (const box of mp4ParseBoxes(buf, start, end)) {
+      if (box.type === target) return box;
+      if (containers.has(box.type)) {
+        const hit = mp4FindBox(buf, box.dataStart, box.end, target);
+        if (hit) return hit;
+      } else if (box.type === 'stsd') {
+        const hit = mp4FindBox(buf, box.dataStart + 8, box.end, target);
+        if (hit) return hit;
+      } else if (box.type === 'mp4a') {
+        const hit = mp4FindBox(buf, box.dataStart + 28, box.end, target);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+
+  function mp4ExtractASC(buf, start, end) {
+    let p = start + 4;
+    const readDescLen = () => {
+      let len = 0;
+      for (let i = 0; i < 4 && p < end; i++) {
+        const byte = buf[p++];
+        len = (len << 7) | (byte & 0x7f);
+        if ((byte & 0x80) === 0) break;
+      }
+      return len;
+    };
+    while (p < end) {
+      const tag = buf[p++];
+      const len = readDescLen();
+      if (tag === 0x03) {
+        const f = buf[p + 2];
+        p += 3;
+        if (f & 0x80) p += 2;
+        if (f & 0x40) p += 1 + buf[p];
+        if (f & 0x20) p += 2;
+      } else if (tag === 0x04) {
+        p += 13;
+      } else if (tag === 0x05) {
+        return buf.subarray(p, Math.min(end, p + len));
+      } else {
+        p += len;
+      }
+    }
+    return null;
+  }
+
+  function demuxMp4Aac(buf) {
+    const topBoxes = mp4ParseBoxes(buf, 0, buf.length);
+    const moov = topBoxes.find(b => b.type === 'moov');
+    if (!moov) return null;
+    const esds = mp4FindBox(buf, moov.dataStart, moov.end, 'esds');
+    if (!esds) return null;
+    const asc = mp4ExtractASC(buf, esds.dataStart, esds.end);
+    if (!asc || !asc.length) return null;
+
+    let defaultSampleSize = 0;
+    const trex = mp4FindBox(buf, moov.dataStart, moov.end, 'trex');
+    if (trex && trex.end - trex.dataStart >= 24) defaultSampleSize = mp4ReadU32(buf, trex.dataStart + 16);
+
+    const frames = [];
+    // Fragmented MP4 (ftypdash: moof + mdat pairs)
+    for (let i = 0; i < topBoxes.length; i++) {
+      const b = topBoxes[i];
+      if (b.type !== 'moof') continue;
+      const mdat = topBoxes.slice(i + 1).find(x => x.type === 'mdat');
+      if (!mdat) continue;
+      for (const traf of mp4ParseBoxes(buf, b.dataStart, b.end).filter(x => x.type === 'traf')) {
+        const tfhd = mp4ParseBoxes(buf, traf.dataStart, traf.end).find(x => x.type === 'tfhd');
+        let baseDataOffset = b.start;
+        let defSize = defaultSampleSize;
+        if (tfhd) {
+          const flags = (buf[tfhd.dataStart + 1] << 16) | (buf[tfhd.dataStart + 2] << 8) | buf[tfhd.dataStart + 3];
+          let p = tfhd.dataStart + 8;
+          if (flags & 0x01) { baseDataOffset = mp4ReadU32(buf, p) * 4294967296 + mp4ReadU32(buf, p + 4); p += 8; }
+          if (flags & 0x02) p += 4;
+          if (flags & 0x08) p += 4;
+          if (flags & 0x10) { defSize = mp4ReadU32(buf, p); p += 4; }
+        }
+        for (const trun of mp4ParseBoxes(buf, traf.dataStart, traf.end).filter(x => x.type === 'trun')) {
+          const flags = (buf[trun.dataStart + 1] << 16) | (buf[trun.dataStart + 2] << 8) | buf[trun.dataStart + 3];
+          let p = trun.dataStart + 4;
+          const count = mp4ReadU32(buf, p); p += 4;
+          let dataOffset = mdat.dataStart;
+          if (flags & 0x01) { dataOffset = baseDataOffset + mp4ReadI32(buf, p); p += 4; }
+          if (flags & 0x04) p += 4;
+          let cur = dataOffset;
+          for (let s = 0; s < count; s++) {
+            if (flags & 0x100) p += 4;
+            const sz = (flags & 0x200) ? (p += 4, mp4ReadU32(buf, p - 4)) : defSize;
+            if (flags & 0x400) p += 4;
+            if (flags & 0x800) p += 4;
+            if (sz > 0 && cur + sz <= buf.length) frames.push(buf.subarray(cur, cur + sz));
+            cur += sz;
+          }
+        }
+      }
+    }
+
+    // Classic M4A/MP4 (stsz + stsc + stco/co64)
+    if (!frames.length) {
+      const stsz = mp4FindBox(buf, moov.dataStart, moov.end, 'stsz');
+      const stsc = mp4FindBox(buf, moov.dataStart, moov.end, 'stsc');
+      const stco = mp4FindBox(buf, moov.dataStart, moov.end, 'stco');
+      const co64 = mp4FindBox(buf, moov.dataStart, moov.end, 'co64');
+      if (stsz && stsc && (stco || co64)) {
+        const uniformSize = mp4ReadU32(buf, stsz.dataStart + 4);
+        const sampleCount = mp4ReadU32(buf, stsz.dataStart + 8);
+        const sizes = new Array(sampleCount);
+        for (let i = 0; i < sampleCount; i++) sizes[i] = uniformSize || mp4ReadU32(buf, stsz.dataStart + 12 + i * 4);
+        const chunkOffsets = [];
+        if (stco) {
+          const cnt = mp4ReadU32(buf, stco.dataStart + 4);
+          for (let i = 0; i < cnt; i++) chunkOffsets.push(mp4ReadU32(buf, stco.dataStart + 8 + i * 4));
+        } else {
+          const cnt = mp4ReadU32(buf, co64.dataStart + 4);
+          for (let i = 0; i < cnt; i++) {
+            const p = co64.dataStart + 8 + i * 8;
+            chunkOffsets.push(mp4ReadU32(buf, p) * 4294967296 + mp4ReadU32(buf, p + 4));
+          }
+        }
+        const stscCnt = mp4ReadU32(buf, stsc.dataStart + 4);
+        const entries = [];
+        for (let i = 0; i < stscCnt; i++) {
+          const p = stsc.dataStart + 8 + i * 12;
+          entries.push({ firstChunk: mp4ReadU32(buf, p), samplesPerChunk: mp4ReadU32(buf, p + 4) });
+        }
+        let sIdx = 0;
+        for (let c = 0; c < chunkOffsets.length && sIdx < sizes.length; c++) {
+          const chunkNum = c + 1;
+          let spc = entries[0].samplesPerChunk;
+          for (let e = 0; e < entries.length; e++) {
+            if (chunkNum >= entries[e].firstChunk) spc = entries[e].samplesPerChunk;
+            else break;
+          }
+          let off = chunkOffsets[c];
+          for (let k = 0; k < spc && sIdx < sizes.length; k++) {
+            const sz = sizes[sIdx++];
+            if (sz > 0 && off + sz <= buf.length) frames.push(buf.subarray(off, off + sz));
+            off += sz;
+          }
+        }
+      }
+    }
+
+    return frames.length ? { asc, frames } : null;
+  }
+
+  function encodePcmToWav(channelData, sampleRate) {
+    const numCh = channelData.length;
+    const numSamples = channelData[0]?.length || 0;
+    const dataSize = numSamples * numCh * 2;
+    const out = new ArrayBuffer(44 + dataSize);
+    const dv = new DataView(out);
+    const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(off + i, s.charCodeAt(i)); };
+    writeStr(0, 'RIFF');
+    dv.setUint32(4, 36 + dataSize, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    dv.setUint32(16, 16, true);
+    dv.setUint16(20, 1, true); // PCM
+    dv.setUint16(22, numCh, true);
+    dv.setUint32(24, sampleRate, true);
+    dv.setUint32(28, sampleRate * numCh * 2, true);
+    dv.setUint16(32, numCh * 2, true);
+    dv.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    dv.setUint32(40, dataSize, true);
+
+    const pcm = new Int16Array(out, 44);
+    if (numCh === 2) {
+      const ch0 = channelData[0];
+      const ch1 = channelData[1];
+      for (let i = 0, j = 0; i < numSamples; i++) {
+        let s0 = ch0[i]; s0 = s0 < -1 ? -1 : s0 > 1 ? 1 : s0;
+        let s1 = ch1[i]; s1 = s1 < -1 ? -1 : s1 > 1 ? 1 : s1;
+        pcm[j++] = s0 < 0 ? s0 * 32768 : s0 * 32767;
+        pcm[j++] = s1 < 0 ? s1 * 32768 : s1 * 32767;
+      }
+    } else {
+      for (let i = 0, j = 0; i < numSamples; i++) {
+        for (let c = 0; c < numCh; c++) {
+          let s = channelData[c][i];
+          s = s < -1 ? -1 : s > 1 ? 1 : s;
+          pcm[j++] = s < 0 ? s * 32768 : s * 32767;
+        }
+      }
+    }
+    return out;
+  }
+
+  async function maybeTranscodeUnsupportedAudio(buffer, mime) {
+    if (mime !== 'audio/mp4' && mime !== 'audio/aac') return { buffer, mime };
+    // Spotify Desktop CEF lacks proprietary AAC/MP4 codecs -> decode via FAAD2 WASM to WAV (~250ms)
+    const testEl = document.createElement('audio');
+    if (mime === 'audio/mp4' && testEl.canPlayType('audio/mp4; codecs="mp4a.40.2"') === 'probably') {
+      return { buffer, mime };
+    }
+    const u8 = new Uint8Array(buffer);
+    const { AACDecoder } = await ensureAacDecoderLoaded();
+    let decoded;
+    if (mime === 'audio/mp4') {
+      const demuxed = demuxMp4Aac(u8);
+      if (!demuxed) return { buffer, mime };
+      const dec = new AACDecoder({ audioSpecificConfig: demuxed.asc });
+      await dec.ready;
+      try {
+        decoded = await dec.decodeFrames(demuxed.frames);
+      } finally {
+        dec.free();
+      }
+    } else {
+      const dec = new AACDecoder();
+      await dec.ready;
+      try {
+        decoded = await dec.decodeFile(u8);
+      } finally {
+        dec.free();
+      }
+    }
+    if (!decoded || !decoded.channelData?.length || !decoded.samplesDecoded) {
+      throw new Error('AAC WASM decode returned empty PCM');
+    }
+    const wavBuf = encodePcmToWav(decoded.channelData, decoded.sampleRate || 44100);
+    return { buffer: wavBuf, mime: 'audio/wav' };
+  }
+
+  const inFlightAudio = new Map();
+  let currentBlobUrl = null;
+  let currentLoadedKey = null;
+
+  async function pruneAudioCacheIfNeeded() {
+    try {
+      const keys = await idbKeys('audioCache');
+      if (keys.length <= MAX_CACHE_ENTRIES) return;
+      const toRemove = keys.slice(0, keys.length - MAX_CACHE_ENTRIES);
+      for (const k of toRemove) await idbDelete('audioCache', k);
+    } catch {}
+  }
+
+  async function loadMatchAudioBuffer(match, { rawOnly = false } = {}) {
+    let rawResult = null;
+
+    if (match.mode === 'local' && match.audioKey) {
+      const rec = await idbGet('customAudio', match.audioKey);
+      if (!rec || !rec.buffer) throw new Error('Локальный файл не найден в хранилище');
+      rawResult = { buffer: rec.buffer, mime: rec.mime || sniffAudioMime(rec.buffer, rec.filename || '') };
+    } else if (match.ymTrackId && match.remoteAudioUrl) {
+      const cacheKey = `fk_${match.ymTrackId}`;
+      try {
+        const cached = await idbGet('audioCache', cacheKey);
+        if (cached && cached.buffer && cached.buffer.byteLength > 1024) {
+          rawResult = { buffer: cached.buffer, mime: cached.mime || sniffAudioMime(cached.buffer) };
+        }
+      } catch {}
+
+      if (!rawResult) {
+        if (inFlightAudio.has(cacheKey)) {
+          rawResult = await inFlightAudio.get(cacheKey);
+        } else {
+          const p = (async () => {
+            const res = await fetch(match.remoteAudioUrl);
+            if (!res.ok) throw new Error(`HTTP ${res.status} при загрузке аудио`);
+            const buffer = await res.arrayBuffer();
+            const mime = sniffAudioMime(buffer);
+            idbPut('audioCache', cacheKey, { buffer, mime, savedAt: Date.now() })
+              .then(pruneAudioCacheIfNeeded)
+              .catch(() => {});
+            return { buffer, mime };
+          })();
+          inFlightAudio.set(cacheKey, p);
+          try {
+            rawResult = await p;
+          } finally {
+            inFlightAudio.delete(cacheKey);
+          }
+        }
+      }
+    }
+
+    if (!rawResult) throw new Error('Неизвестный источник аудио');
+    if (rawOnly) return rawResult;
+    return await maybeTranscodeUnsupportedAudio(rawResult.buffer, rawResult.mime);
+  }
+
+  // ---------- Core Audio Sync Engine & Virtualized Volume Bar ----------
+  const PlaybackAPI = Spicetify.Platform.PlaybackAPI;
+  const MuteHelper = PlaybackAPI.getMuteHelper ? PlaybackAPI.getMuteHelper() : PlaybackAPI._muteHelper;
+  const origSetVolume = PlaybackAPI.setVolume.bind(PlaybackAPI);
+  const origRaiseVolume = PlaybackAPI.raiseVolume?.bind(PlaybackAPI);
+  const origLowerVolume = PlaybackAPI.lowerVolume?.bind(PlaybackAPI);
+  const origGetVolumeInternal = PlaybackAPI.getVolumeInternal?.bind(PlaybackAPI);
+  const origOnVolumeChange = MuteHelper?.onVolumeChange?.bind(MuteHelper);
+  const origMute = MuteHelper?.mute?.bind(MuteHelper);
+  const origUnmute = MuteHelper?.unmute?.bind(MuteHelper);
+
+  const audio = new Audio();
+  audio.preload = 'auto';
+
+  let active = false;
+  let standaloneMode = false;
+  let audioLoading = false;
+  let currentTrack = null;
+  let currentMatch = null;
+  let checkSeq = 0;
+  let virtualMuted = false;
+
+  let userVolume = (() => {
+    const live = Number(PlaybackAPI.__volume ?? Spicetify.Player.getVolume());
+    if (live > 0.001) return live;
+    const saved = Number(localStorage.getItem(STORAGE_VOL_KEY));
+    return saved > 0.001 && saved <= 1 ? saved : 0.8;
+  })();
+
+  function rememberVolume(v) {
+    if (typeof v === 'number' && !Number.isNaN(v) && v >= 0 && v <= 1) {
+      if (v > 0.001) {
+        userVolume = v;
+        try { localStorage.setItem(STORAGE_VOL_KEY, String(v)); } catch {}
+      }
+    }
+  }
+
+  function getEffectiveVolume() {
+    return virtualMuted ? 0 : userVolume;
+  }
+
+  function pushVirtualVolumeUI() {
+    try {
+      if (MuteHelper?.setMuted) MuteHelper.setMuted(virtualMuted || userVolume <= 0.001);
+      if (PlaybackAPI.emitVolume) PlaybackAPI.emitVolume();
+    } catch {}
+  }
+
+  function setNativeVolumeSilently(v) {
+    try {
+      origSetVolume(v);
+    } catch {}
+  }
+
+  // Virtualize Spotify's volume bar & mute icon while SpotCensor plays audio,
+  // so Spotify's native C++ engine stays silently at 0 while the UI slider & speaker icon
+  // show and control our uncensored volume normally!
+  if (origGetVolumeInternal) {
+    PlaybackAPI.getVolumeInternal = function patchedGetVolumeInternal() {
+      if (active || standaloneMode) {
+        return this._isAvailable && this._isVolumeAdjustable ? getEffectiveVolume() : -1;
+      }
+      return origGetVolumeInternal();
+    };
+  }
+
+  if (MuteHelper && origOnVolumeChange) {
+    MuteHelper.onVolumeChange = function patchedOnVolumeChange(v) {
+      if (active || standaloneMode) return; // ignore native 0 mute events while replaced
+      return origOnVolumeChange(v);
+    };
+  }
+
+  if (MuteHelper && origMute && origUnmute) {
+    MuteHelper.mute = async function patchedMute() {
+      if (active || standaloneMode) {
+        virtualMuted = true;
+        audio.volume = 0;
+        pushVirtualVolumeUI();
+        return;
+      }
+      return origMute();
+    };
+    MuteHelper.unmute = async function patchedUnmute() {
+      if (active || standaloneMode) {
+        virtualMuted = false;
+        audio.volume = userVolume;
+        pushVirtualVolumeUI();
+        return;
+      }
+      return origUnmute();
+    };
+  }
+
+  PlaybackAPI.setVolume = async function patchedSetVolume(vol, ...rest) {
+    const clamped = Math.max(0, Math.min(1, Number(vol)));
+    if (active || standaloneMode) {
+      if (clamped <= 0.001) {
+        virtualMuted = true;
+        audio.volume = 0;
+      } else {
+        virtualMuted = false;
+        rememberVolume(clamped);
+        audio.volume = clamped;
+      }
+      pushVirtualVolumeUI();
+      return origSetVolume(0, ...rest);
+    }
+    if (clamped > 0.001) {
+      virtualMuted = false;
+      rememberVolume(clamped);
+    } else {
+      virtualMuted = true;
+    }
+    return origSetVolume(clamped, ...rest);
+  };
+
+  if (origRaiseVolume) {
+    PlaybackAPI.raiseVolume = async function patchedRaiseVolume() {
+      if (active || standaloneMode) {
+        return PlaybackAPI.setVolume(Math.min(1, getEffectiveVolume() + 0.1));
+      }
+      return origRaiseVolume();
+    };
+  }
+
+  if (origLowerVolume) {
+    PlaybackAPI.lowerVolume = async function patchedLowerVolume() {
+      if (active || standaloneMode) {
+        return PlaybackAPI.setVolume(Math.max(0, getEffectiveVolume() - 0.1));
+      }
+      return origLowerVolume();
+    };
+  }
+
+  window.addEventListener('beforeunload', () => {
+    if (active) {
+      try { origSetVolume(getEffectiveVolume()); } catch {}
+    }
+  });
+
+  function setAudioBlob(nextBlobUrl, nextLoadKey) {
+    const prevBlobUrl = currentBlobUrl;
+    currentBlobUrl = nextBlobUrl;
+    currentLoadedKey = nextLoadKey;
+    audio.src = nextBlobUrl;
+    audio.volume = getEffectiveVolume();
+    audio.load();
+    if (prevBlobUrl && prevBlobUrl !== nextBlobUrl) {
+      setTimeout(() => {
+        try { URL.revokeObjectURL(prevBlobUrl); } catch {}
+      }, 250);
+    }
+  }
+
+  function revokeBlob() {
+    if (currentBlobUrl) {
+      const old = currentBlobUrl;
+      currentBlobUrl = null;
+      setTimeout(() => {
+        try { URL.revokeObjectURL(old); } catch {}
+      }, 250);
+    }
+    currentLoadedKey = null;
+  }
+
+  function deactivateReplacement(restoreVol = true) {
+    const wasActive = active;
+    active = false;
+    standaloneMode = false;
+    audioLoading = false;
+    audio.pause();
+    // Do NOT call audio.load() after removing src — in Chromium that queues an async
+    // MEDIA_ERR_SRC_NOT_SUPPORTED error event that can collide with the next track!
+    audio.removeAttribute('src');
+    revokeBlob();
+    if (wasActive && restoreVol) {
+      setNativeVolumeSilently(getEffectiveVolume());
+    }
+    removeNowPlayingBadge();
+    updateWidgetUI();
+  }
+
+  function syncAudioToSpotify(forceSeek = false) {
+    if (!active || !currentMatch || standaloneMode) return;
+
+    // Safeguard: keep real native C++ volume at 0 while replaced
+    const realNativeVol = Number(PlaybackAPI.__volume ?? 0);
+    if (realNativeVol > 0.001) {
+      setNativeVolumeSilently(0);
+    }
+
+    if (audioLoading || !audio.src) return;
+
+    const offsetMs = Number(currentMatch.offsetMs || 0);
+    const spMs = Spicetify.Player.getProgress();
+    const targetSec = Math.max(0, (spMs + offsetMs) / 1000);
+    const spPlaying = Spicetify.Player.isPlaying();
+    const dur = Number.isFinite(audio.duration) ? audio.duration : 999999;
+
+    if (targetSec >= dur - 0.15) {
+      if (!audio.paused) audio.pause();
+      return;
+    }
+
+    if (audio.readyState >= 1) {
+      const drift = Math.abs(audio.currentTime - targetSec);
+      if (forceSeek || drift > 0.35) {
+        try { audio.currentTime = targetSec; } catch {}
+      }
+    }
+
+    audio.volume = getEffectiveVolume();
+    if (spPlaying) {
+      if (audio.paused && audio.readyState >= 2) {
+        audio.play().catch(() => {});
+      }
+    } else {
+      if (!audio.paused) audio.pause();
+    }
+  }
+
+  audio.addEventListener('loadedmetadata', () => {
+    if (active && !standaloneMode) syncAudioToSpotify(true);
+  });
+  audio.addEventListener('canplay', () => {
+    if (active && !standaloneMode) syncAudioToSpotify(false);
+  });
+  audio.addEventListener('error', () => {
+    // Ignore stale/empty-src errors triggered during track switching or cleanup
+    const srcAttr = audio.getAttribute('src');
+    if (!active || audioLoading || !srcAttr || !currentBlobUrl || srcAttr !== currentBlobUrl) {
+      return;
+    }
+    const errCode = audio.error?.code;
+    const errMsg = audio.error?.message || '';
+    console.error('[SpotCensor] Audio error:', { errCode, errMsg, currentLoadedKey, currentMatch });
+    // Evict potentially corrupt cached entry
+    if (currentMatch?.ymTrackId) {
+      idbDelete('audioCache', `fk_${currentMatch.ymTrackId}`).catch(() => {});
+    }
+    Spicetify.showNotification(`SpotCensor: ошибка аудио (код ${errCode || '?'}), возвращён звук Spotify`, true);
+    deactivateReplacement(true);
+  });
+
+  function getMatchLoadKey(match) {
+    if (!match || !match.matched) return null;
+    return match.mode === 'local'
+      ? `local:${match.audioKey}:${match.override?.updatedAt || 1}`
+      : `fk:${match.ymTrackId}`;
+  }
+
+  function extractTrackFromItem(raw) {
+    const item = raw?.contextTrack || raw;
+    if (!item || !item.uri || !item.uri.startsWith('spotify:track:')) return null;
+    const md = item.metadata || {};
+    const artistsArr = [];
+    if (Array.isArray(item.artists) && item.artists.length) {
+      for (const a of item.artists) if (a?.name) artistsArr.push(a.name);
+    } else {
+      if (md.artist_name) artistsArr.push(md.artist_name);
+      for (let i = 1; i <= 10; i++) if (md[`artist_name:${i}`]) artistsArr.push(md[`artist_name:${i}`]);
+    }
+    return {
+      uri: item.uri,
+      title: item.name || md.title || '',
+      artists: artistsArr.join(', '),
+      durationMs: Number(item.duration?.milliseconds || md.duration || 0),
+    };
+  }
+
+  function getCurrentSpotifyTrack() {
+    const item = Spicetify.Player.data?.item || Spicetify.Player.origin?._state?.item;
+    const parsed = extractTrackFromItem(item);
+    if (!parsed) return null;
+    if (!parsed.durationMs) parsed.durationMs = Number(Spicetify.Player.getDuration() || 0);
+    return parsed;
+  }
+
+  function getNextSpotifyTrack() {
+    // If single-track repeat is on, the next track is already loaded
+    try {
+      if (Spicetify.Player.getRepeat() === 2) return null;
+    } catch {}
+    const lists = [
+      Spicetify.Queue?.nextTracks,
+      Spicetify.Player.origin?._state?.nextItems,
+    ];
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (const entry of list) {
+        if (entry?.provider === 'ad' || entry?.contextTrack?.metadata?.is_advertisement === 'true') continue;
+        const parsed = extractTrackFromItem(entry);
+        if (parsed && parsed.title) return parsed;
+      }
+    }
+    return null;
+  }
+
+  // Strictly ONE next-track preload slot
+  let preloaded = null; // { loadKey, blobUrl, uri }
+  let preloadInFlightKey = null;
+  let preloadTimer = null;
+  let lastCheckedNextUri = null;
+  const preloadWarmAudio = new Audio();
+  preloadWarmAudio.preload = 'auto';
+
+  function clearPreloaded(revoke = true) {
+    if (preloaded) {
+      if (revoke && preloaded.blobUrl) {
+        const old = preloaded.blobUrl;
+        setTimeout(() => {
+          try { URL.revokeObjectURL(old); } catch {}
+        }, 250);
+      }
+      preloaded = null;
+    }
+    preloadWarmAudio.pause();
+    preloadWarmAudio.removeAttribute('src');
+  }
+
+  async function preloadNextTrackNow() {
+    if (!enabled || !dbState.ready) return;
+    const nextTrack = getNextSpotifyTrack();
+    if (!nextTrack) {
+      lastCheckedNextUri = null;
+      return;
+    }
+    lastCheckedNextUri = nextTrack.uri;
+
+    const nextMatch = resolveForSpotifyTrack(nextTrack);
+    const nextKey = getMatchLoadKey(nextMatch);
+    if (!nextKey || nextKey === currentLoadedKey) return;
+    if (preloaded?.loadKey === nextKey || preloadInFlightKey === nextKey) return;
+
+    // Evict previous preloaded track so at most 1 track is ever held ready
+    clearPreloaded(true);
+    preloadInFlightKey = nextKey;
+
+    try {
+      const { buffer, mime } = await loadMatchAudioBuffer(nextMatch);
+      // Verify it's still the very next track after download completes
+      const stillNext = getNextSpotifyTrack();
+      if (!stillNext || stillNext.uri !== nextTrack.uri || currentLoadedKey === nextKey) return;
+
+      const blobUrl = URL.createObjectURL(new Blob([buffer], { type: mime }));
+      preloaded = { loadKey: nextKey, blobUrl, uri: nextTrack.uri };
+      preloadWarmAudio.src = blobUrl;
+      preloadWarmAudio.load();
+      console.log(`[SpotCensor] Preloaded next track: ${nextTrack.artists} — ${nextTrack.title}`);
+    } catch (err) {
+      console.warn('[SpotCensor] Next-track preload skipped:', err?.message || err);
+    } finally {
+      if (preloadInFlightKey === nextKey) preloadInFlightKey = null;
+    }
+  }
+
+  function schedulePreloadNext(delayMs = 500) {
+    clearTimeout(preloadTimer);
+    preloadTimer = setTimeout(() => {
+      preloadNextTrackNow();
+    }, delayMs);
+  }
+
+  async function fetchTrackInfoByUri(uri) {
+    const cur = getCurrentSpotifyTrack();
+    if (cur && cur.uri === uri) return cur;
+    const id = uri.split(':').pop();
+    try {
+      const data = await Spicetify.CosmosAsync.get(`https://api.spotify.com/v1/tracks/${id}`);
+      return {
+        uri,
+        title: data?.name || '',
+        artists: (data?.artists || []).map(a => a.name).join(', '),
+        durationMs: Number(data?.duration_ms || 0),
+      };
+    } catch {
+      return { uri, title: uri, artists: '', durationMs: 0 };
+    }
+  }
+
+  async function evaluateCurrentTrack(force = false) {
+    const seq = ++checkSeq;
+    const track = getCurrentSpotifyTrack();
+    if (!track || !track.uri.startsWith('spotify:track:')) {
+      currentTrack = null;
+      currentMatch = null;
+      deactivateReplacement(true);
+      return;
+    }
+
+    const sameTrack = currentTrack && currentTrack.uri === track.uri;
+    currentTrack = track;
+
+    if (!enabled) {
+      currentMatch = null;
+      deactivateReplacement(true);
+      return;
+    }
+
+    if ((!sameTrack || force) && !active) {
+      const v = Number(PlaybackAPI.__volume ?? Spicetify.Player.getVolume());
+      if (v > 0.001) {
+        virtualMuted = false;
+        rememberVolume(v);
+      }
+    }
+
+    const match = resolveForSpotifyTrack(track);
+    currentMatch = match;
+
+    if (!match || !match.matched) {
+      deactivateReplacement(true);
+      schedulePreloadNext(600);
+      return;
+    }
+
+    const loadKey = getMatchLoadKey(match);
+
+    standaloneMode = false;
+    active = true;
+    setNativeVolumeSilently(0);
+    audio.volume = getEffectiveVolume();
+    pushVirtualVolumeUI();
+    applyNowPlayingBadge(match);
+
+    if (currentLoadedKey === loadKey && audio.src) {
+      syncAudioToSpotify(false);
+      updateWidgetUI();
+      schedulePreloadNext(600);
+      return;
+    }
+
+    // Instant 0ms handoff if this track was preloaded!
+    if (preloaded && preloaded.loadKey === loadKey && preloaded.blobUrl) {
+      const readyUrl = preloaded.blobUrl;
+      clearPreloaded(false); // keep blobUrl alive, transfer ownership to active player
+      audioLoading = false;
+      setAudioBlob(readyUrl, loadKey);
+      syncAudioToSpotify(true);
+      pushVirtualVolumeUI();
+      updateWidgetUI();
+      schedulePreloadNext(700);
+      return;
+    }
+
+    audioLoading = true;
+    audio.pause();
+    updateWidgetUI();
+
+    try {
+      const { buffer, mime } = await loadMatchAudioBuffer(match);
+      if (seq !== checkSeq) return; // track changed while downloading
+
+      const nextUrl = URL.createObjectURL(new Blob([buffer], { type: mime }));
+      audioLoading = false;
+      setAudioBlob(nextUrl, loadKey);
+      syncAudioToSpotify(true);
+      pushVirtualVolumeUI();
+      updateWidgetUI();
+      schedulePreloadNext(700);
+    } catch (err) {
+      if (seq !== checkSeq) return;
+      console.error('[SpotCensor] Failed loading audio:', err);
+      Spicetify.showNotification(`SpotCensor: не удалось загрузить трек (${err.message})`, true);
+      deactivateReplacement(true);
+      schedulePreloadNext(800);
+    }
+  }
+
+  async function playStandalone(match, trackInfo) {
+    try { Spicetify.Player.pause(); } catch {}
+    active = false;
+    standaloneMode = true;
+    currentMatch = match;
+    audioLoading = true;
+    updateWidgetUI();
+    try {
+      const { buffer, mime } = await loadMatchAudioBuffer(match);
+      revokeBlob();
+      currentBlobUrl = URL.createObjectURL(new Blob([buffer], { type: mime }));
+      audioLoading = false;
+      audio.src = currentBlobUrl;
+      audio.volume = getEffectiveVolume();
+      audio.currentTime = 0;
+      pushVirtualVolumeUI();
+      await audio.play();
+      Spicetify.showNotification(`SpotCensor ▶ ${trackInfo.artists ? trackInfo.artists + ' — ' : ''}${trackInfo.title}`);
+      updateWidgetUI();
+    } catch (err) {
+      audioLoading = false;
+      standaloneMode = false;
+      Spicetify.showNotification(`SpotCensor: ошибка (${err.message})`, true);
+      updateWidgetUI();
+    }
+  }
+
+  // ---------- Badge & Widgets ----------
+  function removeNowPlayingBadge() {
+    const old = document.getElementById('spotcensor-np-badge');
+    if (old) old.remove();
+  }
+
+  function applyNowPlayingBadge(match) {
+    removeNowPlayingBadge();
+    if (!showBadge) return;
+    const container =
+      document.querySelector('[data-testid="context-item-info-title"]') ||
+      document.querySelector('.main-trackInfo-name');
+    if (!container) return;
+
+    const badge = document.createElement('span');
+    badge.id = 'spotcensor-np-badge';
+    badge.className = 'sc-badge';
+    badge.title = match.source === 'custom' ? 'SpotCensor: свой файл' : 'SpotCensor: без цензуры (FkCensorData)';
+    badge.innerHTML = `<span class="sc-badge-dot"></span>${match.source === 'custom' ? 'CUSTOM' : 'UNCENSORED'}`;
+    badge.addEventListener('click', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (currentTrack) openTrackModal(currentTrack);
+    });
+    container.appendChild(badge);
+  }
+
+  setInterval(() => {
+    if (active && currentMatch) {
+      if (showBadge && !document.getElementById('spotcensor-np-badge')) {
+        applyNowPlayingBadge(currentMatch);
+      } else if (!showBadge && document.getElementById('spotcensor-np-badge')) {
+        removeNowPlayingBadge();
+      }
+      syncAudioToSpotify(false);
+    }
+  }, 300);
+
+  const ICON_SVG = `<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M8 1L2 3.5v4.3c0 3.7 2.6 6.9 6 7.7 3.4-.8 6-4 6-7.7V3.5L8 1zm0 1.6l4.5 1.9v3.3c0 2.9-1.9 5.5-4.5 6.2-2.6-.7-4.5-3.3-4.5-6.2V4.5L8 2.6zm-.8 2.7L5.5 8.8h2l-.7 2.9 3.7-4.2h-2l.7-2.2H7.2z"/></svg>`;
+
+  const playbarWidget = new Spicetify.Playbar.Widget(
+    'SpotCensor',
+    ICON_SVG,
+    () => (currentTrack ? openTrackModal(currentTrack) : openSettingsModal()),
+    false,
+    false
+  );
+
+  new Spicetify.Topbar.Button(
+    'SpotCensor — настройки и база',
+    ICON_SVG,
+    () => openSettingsModal(),
+    false
+  );
+
+  function updateWidgetUI() {
+    const elNode = playbarWidget.element;
+    if (!elNode) return;
+    elNode.classList.remove('sc-widget-active', 'sc-widget-loading', 'sc-widget-error', 'sc-widget-off');
+
+    if (!enabled) {
+      elNode.classList.add('sc-widget-off');
+      playbarWidget.label = 'SpotCensor: выключен';
+    } else if (dbState.loading || audioLoading) {
+      elNode.classList.add('sc-widget-loading');
+      playbarWidget.label = audioLoading ? 'SpotCensor: загрузка трека без цензуры...' : 'SpotCensor: загрузка базы...';
+    } else if (dbState.error && !dbState.ready) {
+      elNode.classList.add('sc-widget-error');
+      playbarWidget.label = `SpotCensor: ошибка базы (${dbState.error})`;
+    } else if (active || standaloneMode) {
+      elNode.classList.add('sc-widget-active');
+      playbarWidget.label = `SpotCensor: БЕЗ ЦЕНЗУРЫ (${currentMatch?.source === 'custom' ? 'свой файл' : 'FkCensorData'})`;
+    } else {
+      playbarWidget.label = `SpotCensor: готов (${dbState.tracksList.length} треков в базе)`;
+    }
+  }
+
+  new Spicetify.ContextMenu.Item(
+    'SpotCensor: Подменить трек',
+    async uris => {
+      const uri = uris[0];
+      if (!uri) return;
+      const info = await fetchTrackInfoByUri(uri);
+      openTrackModal(info);
+    },
+    uris => uris.length === 1 && uris[0]?.startsWith('spotify:track:'),
+    ICON_SVG
+  ).register();
+
+  // ---------- UI Helpers & Modals ----------
+  function el(tag, attrs = {}, children = []) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === 'className') node.className = v;
+      else if (k === 'text') node.textContent = v;
+      else if (k === 'html') node.innerHTML = v;
+      else if (k.startsWith('on') && typeof v === 'function') {
+        node.addEventListener(k.slice(2).toLowerCase(), v);
+      } else if (v !== undefined && v !== null) {
+        node.setAttribute(k, String(v));
+      }
+    }
+    for (const c of children) {
+      if (typeof c === 'string') node.appendChild(document.createTextNode(c));
+      else if (c) node.appendChild(c);
+    }
+    return node;
+  }
+
+  function downloadBufferAsFile(buffer, mime, filename) {
+    const blob = new Blob([buffer], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  async function openTrackModal(trackInfo) {
+    const root = el('div', { className: 'sc-modal' });
+    Spicetify.PopupModal.display({
+      title: `SpotCensor — ${trackInfo.title || trackInfo.uri}`,
+      content: root,
+      isLarge: true,
+    });
+
+    const match = resolveForSpotifyTrack(trackInfo);
+
+    const statusPill = match.disabledByUser
+      ? el('span', { className: 'sc-pill gray', text: 'Подмена отключена для этого трека' })
+      : match.matched
+      ? el('span', {
+          className: 'sc-pill green',
+          text:
+            match.source === 'custom'
+              ? `Подменено вручную (${match.mode === 'local' ? 'свой файл' : 'FkCensorData'})`
+              : `Автоподмена из FkCensorData (ID ${match.ymTrackId})`,
+        })
+      : el('span', { className: 'sc-pill yellow', text: 'Нет подмены — играет оригинал Spotify' });
+
+    const headerCard = el('div', { className: 'sc-card' }, [
+      el('div', { className: 'sc-row' }, [
+        el('div', {}, [
+          el('div', { style: 'font-weight:700;font-size:15px;', text: trackInfo.title || trackInfo.uri }),
+          el('div', { className: 'sc-sub', text: trackInfo.artists || trackInfo.uri }),
+        ]),
+        statusPill,
+      ]),
+    ]);
+
+    const actionsRow = el('div', { className: 'sc-row', style: 'justify-content:flex-start;' });
+
+    if (match.matched) {
+      actionsRow.appendChild(
+        el('button', {
+          className: 'sc-btn sc-btn-primary',
+          text: standaloneMode ? '⏹ Стоп (SpotCensor)' : '▶ Играть через SpotCensor',
+          onClick: () => {
+            if (standaloneMode) {
+              deactivateReplacement(false);
+              openTrackModal(trackInfo);
+            } else {
+              playStandalone(match, trackInfo);
+            }
+          },
+        })
+      );
+
+      actionsRow.appendChild(
+        el('button', {
+          className: 'sc-btn sc-btn-secondary',
+          text: '💾 Скачать MP3 (для телефона)',
+          onClick: async e => {
+            const btn = e.currentTarget;
+            btn.disabled = true;
+            btn.textContent = 'Загрузка...';
+            try {
+              const { buffer, mime } = await loadMatchAudioBuffer(match);
+              const safe = s => String(s || '').replace(/[<>:"/\\|?*]/g, '_').trim();
+              const fname = `${safe(trackInfo.artists || 'Track')} - ${safe(trackInfo.title || 'Audio')} [Uncensored].mp3`;
+              downloadBufferAsFile(buffer, mime, fname);
+              Spicetify.showNotification('Файл сохранён в Загрузки!');
+            } catch (err) {
+              Spicetify.showNotification(`Ошибка: ${err.message}`, true);
+            } finally {
+              btn.disabled = false;
+              btn.textContent = '💾 Скачать MP3 (для телефона)';
+            }
+          },
+        })
+      );
+    }
+
+    if (!match.disabledByUser) {
+      actionsRow.appendChild(
+        el('button', {
+          className: 'sc-btn sc-btn-secondary',
+          text: 'Не подменять этот трек',
+          onClick: () => {
+            overrides[trackInfo.uri] = { ...(overrides[trackInfo.uri] || {}), mode: 'disabled', updatedAt: Date.now() };
+            saveOverrides();
+            Spicetify.showNotification('Подмена для трека отключена');
+            evaluateCurrentTrack(true);
+            openTrackModal(trackInfo);
+          },
+        })
+      );
+    }
+
+    if (match.override || match.disabledByUser) {
+      actionsRow.appendChild(
+        el('button', {
+          className: 'sc-btn sc-btn-danger',
+          text: 'Сбросить настройки трека',
+          onClick: async () => {
+            const prev = overrides[trackInfo.uri];
+            if (prev?.audioKey) await idbDelete('customAudio', prev.audioKey).catch(() => {});
+            delete overrides[trackInfo.uri];
+            saveOverrides();
+            Spicetify.showNotification('Ручная подмена удалена');
+            evaluateCurrentTrack(true);
+            openTrackModal(trackInfo);
+          },
+        })
+      );
+    }
+
+    headerCard.appendChild(actionsRow);
+
+    if (match.matched) {
+      let currentOffset = Number(match.offsetMs || 0);
+      const offsetLabel = el('span', { style: 'font-weight:700;min-width:74px;text-align:center;', text: `${currentOffset >= 0 ? '+' : ''}${currentOffset} мс` });
+
+      const saveOffset = nextOffset => {
+        currentOffset = nextOffset;
+        offsetLabel.textContent = `${currentOffset >= 0 ? '+' : ''}${currentOffset} мс`;
+        if (currentMatch && currentTrack?.uri === trackInfo.uri) {
+          currentMatch.offsetMs = currentOffset;
+          syncAudioToSpotify(true);
+        }
+        const prev = overrides[trackInfo.uri] || {};
+        overrides[trackInfo.uri] = {
+          ...prev,
+          mode: prev.mode || 'fk',
+          ymTrackId: prev.ymTrackId || match.ymTrackId,
+          offsetMs: currentOffset,
+          updatedAt: Date.now(),
+        };
+        saveOverrides();
+      };
+
+      headerCard.appendChild(
+        el('div', { className: 'sc-row', style: 'border-top:1px solid rgba(255,255,255,0.08);padding-top:8px;' }, [
+          el('span', { className: 'sc-sub', text: 'Сдвиг синхронизации (если текст/бит расходится):' }),
+          el('div', { style: 'display:flex;align-items:center;gap:6px;' }, [
+            el('button', { className: 'sc-btn sc-btn-secondary', text: '-200', onClick: () => saveOffset(currentOffset - 200) }),
+            el('button', { className: 'sc-btn sc-btn-secondary', text: '-50', onClick: () => saveOffset(currentOffset - 50) }),
+            offsetLabel,
+            el('button', { className: 'sc-btn sc-btn-secondary', text: '+50', onClick: () => saveOffset(currentOffset + 50) }),
+            el('button', { className: 'sc-btn sc-btn-secondary', text: '+200', onClick: () => saveOffset(currentOffset + 200) }),
+            el('button', { className: 'sc-btn sc-btn-secondary', text: '0', onClick: () => saveOffset(0) }),
+          ]),
+        ])
+      );
+    }
+
+    root.appendChild(headerCard);
+
+    const tabSearchBtn = el('button', { className: 'sc-tab active', text: `База FkCensor (${dbState.tracksList.length})` });
+    const tabLocalBtn = el('button', { className: 'sc-tab', text: 'Свой аудиофайл (.mp3 / .flac)' });
+    const tabBody = el('div', { className: 'sc-card' });
+
+    function renderSearchTab() {
+      tabSearchBtn.classList.add('active');
+      tabLocalBtn.classList.remove('active');
+      tabBody.innerHTML = '';
+
+      const defaultQuery = `${trackInfo.artists.split(',')[0] || ''} ${trackInfo.title || ''}`.trim();
+      const searchInput = el('input', {
+        className: 'sc-input',
+        type: 'text',
+        placeholder: 'Поиск по базе FkCensorData (артист или название)...',
+        value: defaultQuery,
+      });
+      const resultsBox = el('div', { className: 'sc-results' });
+
+      function runSearch(q) {
+        const items = searchDatabase(q, 30);
+        resultsBox.innerHTML = '';
+        if (!items.length) {
+          resultsBox.appendChild(el('div', { className: 'sc-sub', text: 'Ничего не найдено. Попробуй другой запрос или загрузи свой файл.' }));
+          return;
+        }
+        for (const item of items) {
+          const durText = item.durationMs ? Spicetify.Player.formatTime(item.durationMs) : '';
+          resultsBox.appendChild(
+            el('div', { className: 'sc-result-item' }, [
+              el('div', { className: 'sc-result-meta' }, [
+                item.coverUrl ? el('img', { className: 'sc-result-cover', src: item.coverUrl }) : el('div', { className: 'sc-result-cover' }),
+                el('div', { style: 'min-width:0;flex:1;' }, [
+                  el('div', { className: 'sc-truncate', style: 'font-weight:600;font-size:13px;', text: item.title || `Track #${item.id}` }),
+                  el('div', { className: 'sc-truncate sc-sub', text: `${(item.artists || []).join(', ')}${durText ? ' • ' + durText : ''}` }),
+                ]),
+              ]),
+              el('button', {
+                className: 'sc-btn sc-btn-primary',
+                text: match.ymTrackId === item.id ? 'Выбран' : 'Выбрать',
+                onClick: () => {
+                  overrides[trackInfo.uri] = {
+                    ...(overrides[trackInfo.uri] || {}),
+                    mode: 'fk',
+                    ymTrackId: item.id,
+                    offsetMs: Number(match.offsetMs || 0),
+                    updatedAt: Date.now(),
+                  };
+                  saveOverrides();
+                  Spicetify.showNotification(`Привязано: ${item.title}`);
+                  evaluateCurrentTrack(true);
+                  openTrackModal(trackInfo);
+                },
+              }),
+            ])
+          );
+        }
+      }
+
+      searchInput.addEventListener('input', () => runSearch(searchInput.value));
+      tabBody.appendChild(searchInput);
+      tabBody.appendChild(resultsBox);
+      runSearch(defaultQuery);
+    }
+
+    function renderLocalTab() {
+      tabLocalBtn.classList.add('active');
+      tabSearchBtn.classList.remove('active');
+      tabBody.innerHTML = '';
+
+      const fileInput = el('input', {
+        type: 'file',
+        accept: 'audio/*,.mp3,.flac,.wav,.ogg,.m4a,.opus',
+        className: 'sc-input',
+      });
+      const uploadBtn = el('button', {
+        className: 'sc-btn sc-btn-primary',
+        text: 'Сохранить и подменить аудио',
+        onClick: async () => {
+          const file = fileInput.files?.[0];
+          if (!file) {
+            Spicetify.showNotification('Выбери аудиофайл (.mp3 / .flac / .wav / .ogg)', true);
+            return;
+          }
+          uploadBtn.disabled = true;
+          uploadBtn.textContent = 'Сохранение...';
+          try {
+            const buffer = await file.arrayBuffer();
+            const mime = sniffAudioMime(buffer, file.name);
+            const audioKey = `custom_${trackInfo.uri}`;
+            await idbPut('customAudio', audioKey, { buffer, mime, filename: file.name, savedAt: Date.now() });
+            overrides[trackInfo.uri] = {
+              ...(overrides[trackInfo.uri] || {}),
+              mode: 'local',
+              audioKey,
+              filename: file.name,
+              title: trackInfo.title,
+              artist: trackInfo.artists,
+              offsetMs: Number(match.offsetMs || 0),
+              updatedAt: Date.now(),
+            };
+            saveOverrides();
+            Spicetify.showNotification(`Файл «${file.name}» привязан к треку!`);
+            evaluateCurrentTrack(true);
+            openTrackModal(trackInfo);
+          } catch (err) {
+            Spicetify.showNotification(`Ошибка сохранения: ${err.message}`, true);
+          } finally {
+            uploadBtn.disabled = false;
+            uploadBtn.textContent = 'Сохранить и подменить аудио';
+          }
+        },
+      });
+
+      tabBody.appendChild(el('div', { className: 'sc-title-sm', text: 'Выбери свой аудиофайл без цензуры (хранится прямо в Spotify)' }));
+      tabBody.appendChild(fileInput);
+      tabBody.appendChild(el('div', { className: 'sc-row', style: 'justify-content:flex-end;' }, [uploadBtn]));
+    }
+
+    tabSearchBtn.addEventListener('click', renderSearchTab);
+    tabLocalBtn.addEventListener('click', renderLocalTab);
+    root.appendChild(el('div', { className: 'sc-tabs' }, [tabSearchBtn, tabLocalBtn]));
+    root.appendChild(tabBody);
+    renderSearchTab();
+  }
+
+  async function openSettingsModal() {
+    const root = el('div', { className: 'sc-modal' });
+    Spicetify.PopupModal.display({
+      title: `SpotCensor v${VERSION} — Панель управления`,
+      content: root,
+      isLarge: true,
+    });
+
+    const cachedKeys = await idbKeys('audioCache').catch(() => []);
+
+    const toggleBtn = el('button', {
+      className: enabled ? 'sc-btn sc-btn-primary' : 'sc-btn sc-btn-secondary',
+      text: enabled ? '● Подмена ВКЛ' : '○ Подмена ВЫКЛ',
+      onClick: () => {
+        enabled = !enabled;
+        localStorage.setItem(STORAGE_ENABLED_KEY, String(enabled));
+        if (!enabled) deactivateReplacement(true);
+        else evaluateCurrentTrack(true);
+        openSettingsModal();
+      },
+    });
+
+    const autoMatchBtn = el('button', {
+      className: autoMatch ? 'sc-btn sc-btn-primary' : 'sc-btn sc-btn-secondary',
+      text: autoMatch ? 'Автоподбор: ВКЛ' : 'Автоподбор: ВЫКЛ',
+      onClick: () => {
+        autoMatch = !autoMatch;
+        localStorage.setItem(STORAGE_AUTO_KEY, String(autoMatch));
+        evaluateCurrentTrack(true);
+        openSettingsModal();
+      },
+    });
+
+    const badgeBtn = el('button', {
+      className: showBadge ? 'sc-btn sc-btn-primary' : 'sc-btn sc-btn-secondary',
+      text: showBadge ? 'Бейдж UNCENSORED: ПОКАЗАН' : 'Бейдж UNCENSORED: СКРЫТ',
+      onClick: () => {
+        showBadge = !showBadge;
+        localStorage.setItem(STORAGE_BADGE_KEY, String(showBadge));
+        if (showBadge && active && currentMatch) applyNowPlayingBadge(currentMatch);
+        else removeNowPlayingBadge();
+        openSettingsModal();
+      },
+    });
+
+    const refreshBtn = el('button', {
+      className: 'sc-btn sc-btn-secondary',
+      text: dbState.loading ? 'Обновление...' : '↻ Обновить базу',
+      disabled: dbState.loading ? 'true' : null,
+      onClick: async () => {
+        refreshBtn.disabled = true;
+        refreshBtn.textContent = 'Обновление...';
+        await refreshDatabase(true);
+        if (!dbState.error) Spicetify.showNotification(`База обновлена: ${dbState.totalAudioCount} треков`);
+        else Spicetify.showNotification(`Ошибка обновления: ${dbState.error}`, true);
+        openSettingsModal();
+      },
+    });
+
+    const clearCacheBtn = el('button', {
+      className: 'sc-btn sc-btn-secondary',
+      text: `Очистить кэш (${cachedKeys.length})`,
+      onClick: async () => {
+        await idbClear('audioCache').catch(() => {});
+        Spicetify.showNotification('Кэш аудио очищен');
+        openSettingsModal();
+      },
+    });
+
+    const statusBadge = dbState.ready
+      ? el('span', { className: 'sc-pill green', text: `Автономный режим • ${dbState.totalAudioCount} треков` })
+      : dbState.loading
+      ? el('span', { className: 'sc-pill yellow', text: 'Загрузка базы FkCensorData...' })
+      : el('span', { className: 'sc-pill red', text: `Ошибка загрузки базы: ${dbState.error || 'нет сети / нужен VPN для GitHub'}` });
+
+    root.appendChild(
+      el('div', { className: 'sc-card' }, [
+        el('div', { className: 'sc-row' }, [statusBadge, toggleBtn]),
+        el('div', { className: 'sc-row', style: 'justify-content:flex-start;' }, [autoMatchBtn, badgeBtn, refreshBtn, clearCacheBtn]),
+        el('div', {
+          className: 'sc-sub',
+          text: `Проиндексировано: ${dbState.tracksList.length} • В кэше: ${cachedKeys.length} • Своих подмен: ${Object.keys(overrides).length}`,
+        }),
+      ])
+    );
+
+    // Quick DB search & test play
+    const quickCard = el('div', { className: 'sc-card' }, [
+      el('div', { className: 'sc-title-sm', text: 'Быстрый поиск по базе FkCensorData' }),
+    ]);
+    const qInput = el('input', { className: 'sc-input', placeholder: 'Напиши артиста или трек (например: ЛСП, GONE.Fludd, 104)...' });
+    const qList = el('div', { className: 'sc-results' });
+
+    const renderQuick = q => {
+      const items = searchDatabase(q, 25);
+      qList.innerHTML = '';
+      for (const item of items) {
+        qList.appendChild(
+          el('div', { className: 'sc-result-item' }, [
+            el('div', { className: 'sc-result-meta' }, [
+              item.coverUrl ? el('img', { className: 'sc-result-cover', src: item.coverUrl }) : el('div', { className: 'sc-result-cover' }),
+              el('div', { style: 'min-width:0;flex:1;' }, [
+                el('div', { className: 'sc-truncate', style: 'font-weight:600;font-size:13px;', text: item.title }),
+                el('div', { className: 'sc-truncate sc-sub', text: (item.artists || []).join(', ') }),
+              ]),
+            ]),
+            el('button', {
+              className: 'sc-btn sc-btn-secondary',
+              text: '▶ Тест',
+              onClick: () => {
+                playStandalone(
+                  { mode: 'fk', ymTrackId: item.id, remoteAudioUrl: item.audioUrl, source: 'fkcensor' },
+                  { title: item.title, artists: (item.artists || []).join(', ') }
+                );
+              },
+            }),
+          ])
+        );
+      }
+    };
+
+    qInput.addEventListener('input', () => renderQuick(qInput.value));
+    quickCard.appendChild(qInput);
+    quickCard.appendChild(qList);
+    root.appendChild(quickCard);
+    renderQuick('');
+  }
+
+  // ---------- Event Hooks ----------
+  Spicetify.Player.addEventListener('songchange', () => evaluateCurrentTrack(false));
+
+  Spicetify.Player.addEventListener('onplaypause', () => {
+    if (standaloneMode && Spicetify.Player.isPlaying()) {
+      deactivateReplacement(false);
+      evaluateCurrentTrack(false);
+      return;
+    }
+    if (active) syncAudioToSpotify(false);
+  });
+
+  Spicetify.Player.addEventListener('onprogress', () => {
+    if (active) syncAudioToSpotify(false);
+  });
+
+  // Watch for queue/shuffle changes mid-track so we always preload the actual next track (strictly 1)
+  setInterval(() => {
+    if (!enabled || !dbState.ready) return;
+    const next = getNextSpotifyTrack();
+    if (next && next.uri !== lastCheckedNextUri) {
+      schedulePreloadNext(300);
+    }
+  }, 3000);
+
+  // Periodic background DB refresh
+  setInterval(() => refreshDatabase(true), DB_TTL_MS);
+
+  // Boot!
+  console.log(`[SpotCensor] v${VERSION} standalone initialized (zero-server mode).`);
+  updateWidgetUI();
+  refreshDatabase(false);
+})();

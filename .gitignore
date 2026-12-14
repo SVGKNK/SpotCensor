@@ -1,0 +1,14 @@
+# Local cache & archives
+data/
+*.zip
+*.log
+
+# Legacy v1 companion server files (v2 is 100% standalone)
+server.js
+start.bat
+start-hidden.vbs
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
