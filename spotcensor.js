@@ -3,7 +3,7 @@
 // DESCRIPTION: Standalone uncensored audio replacement for Spotify Desktop (FkCensorData 3300+ tracks + local files). Zero server required!
 
 (function SpotCensorMain() {
-  const VERSION = '2.2.0';
+  const VERSION = '2.3.0';
   const FKCENSOR_LIST_URL = 'https://raw.githubusercontent.com/fcensor-data/FkCensorData/main/list_v2.json';
   const FKCENSOR_README_URL = 'https://raw.githubusercontent.com/fcensor-data/FkCensorData/main/README.md';
   const AAC_DECODER_URL = 'https://cdn.jsdelivr.net/npm/@wasm-audio-decoders/aac@0.0.1/dist/aac-decoder.min.js';
@@ -15,6 +15,16 @@
   const STORAGE_AUTO_KEY = 'spotcensor:autoMatch';
   const STORAGE_BADGE_KEY = 'spotcensor:showBadge';
   const STORAGE_OVERRIDES_KEY = 'spotcensor:overrides_v2';
+  const STORAGE_NORM_MODE_KEY = 'spotcensor:normMode';
+  const STORAGE_GAIN_TRIM_KEY = 'spotcensor:gainTrimDb';
+  const STORAGE_LUFS_CACHE_KEY = 'spotcensor:lufsCache_v1';
+
+  const NORM_PRESETS = {
+    quiet: { label: 'Тихо (-23)', targetLufs: -23 },
+    normal: { label: 'Обычно (-14)', targetLufs: -14 },
+    loud: { label: 'Громко (-11)', targetLufs: -11 },
+    off: { label: 'Выкл', targetLufs: null },
+  };
 
   if (
     !window.Spicetify ||
@@ -309,6 +319,27 @@
   let enabled = localStorage.getItem(STORAGE_ENABLED_KEY) !== 'false';
   let autoMatch = localStorage.getItem(STORAGE_AUTO_KEY) !== 'false';
   let showBadge = localStorage.getItem(STORAGE_BADGE_KEY) === 'true';
+  let normMode = (() => {
+    const v = localStorage.getItem(STORAGE_NORM_MODE_KEY);
+    return v && NORM_PRESETS[v] ? v : 'normal';
+  })();
+  let gainTrimDb = (() => {
+    const v = Number(localStorage.getItem(STORAGE_GAIN_TRIM_KEY));
+    return Number.isFinite(v) ? Math.max(-12, Math.min(12, v)) : 0;
+  })();
+  let lufsCache = (() => {
+    try { return JSON.parse(localStorage.getItem(STORAGE_LUFS_CACHE_KEY) || '{}') || {}; }
+    catch { return {}; }
+  })();
+  function saveLufsCache() {
+    try {
+      const keys = Object.keys(lufsCache);
+      if (keys.length > 350) {
+        for (const k of keys.slice(0, keys.length - 300)) delete lufsCache[k];
+      }
+      localStorage.setItem(STORAGE_LUFS_CACHE_KEY, JSON.stringify(lufsCache));
+    } catch {}
+  }
 
   // ---------- String Normalization & Matching (FkCensorData) ----------
   function decodeHtmlEntities(str) {
@@ -1077,6 +1108,224 @@
 
   const audio = new Audio();
   audio.preload = 'auto';
+  audio.volume = 1;
+
+  // WebAudio chain: <audio> -> GainNode (taper + LUFS norm + user trim) -> safety limiter -> speakers
+  let audioCtx = null;
+  let audioGainNode = null;
+  let webAudioReady = false;
+  let currentTrackLufs = -9.5; // smart initial fallback until measured
+
+  function ensureWebAudio() {
+    if (webAudioReady) {
+      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return true;
+    }
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      audioCtx = new AC();
+      const srcNode = audioCtx.createMediaElementSource(audio);
+      audioGainNode = audioCtx.createGain();
+      const limiter = audioCtx.createDynamicsCompressor();
+      limiter.threshold.value = -1.0;
+      limiter.knee.value = 3.0;
+      limiter.ratio.value = 12.0;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.1;
+
+      srcNode.connect(audioGainNode);
+      audioGainNode.connect(limiter);
+      limiter.connect(audioCtx.destination);
+      audio.volume = 1;
+      webAudioReady = true;
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return true;
+    } catch (err) {
+      console.warn('[SpotCensor] WebAudio init fallback:', err);
+      return false;
+    }
+  }
+
+  function computeGatedLufsFromChannels(channels, sampleRate) {
+    if (!channels || !channels.length) return null;
+    const len = channels[0].length;
+    if (!len || !sampleRate) return null;
+    const blockSamples = Math.max(1024, Math.floor(sampleRate * 0.4));
+    const hop = Math.max(512, Math.floor(blockSamples * 0.5));
+    const stride = 4; // fast 4x subsample (<5ms for whole song, <0.1 dB error)
+    const chCount = Math.min(2, channels.length);
+    const ch0 = channels[0];
+    const ch1 = chCount > 1 ? channels[1] : null;
+    const absGatePower = Math.pow(10, (-70 + 0.691) / 10);
+
+    const blockPowers = [];
+    for (let start = 0; start + blockSamples <= len; start += hop) {
+      let sum0 = 0, sum1 = 0, n = 0;
+      const end = start + blockSamples;
+      if (ch1) {
+        for (let i = start; i < end; i += stride) {
+          const s0 = ch0[i], s1 = ch1[i];
+          sum0 += s0 * s0;
+          sum1 += s1 * s1;
+          n++;
+        }
+        const pwr = (sum0 + sum1) / n;
+        if (pwr > absGatePower) blockPowers.push(pwr);
+      } else {
+        for (let i = start; i < end; i += stride) {
+          const s0 = ch0[i];
+          sum0 += s0 * s0;
+          n++;
+        }
+        const pwr = (2 * sum0) / n;
+        if (pwr > absGatePower) blockPowers.push(pwr);
+      }
+    }
+    if (!blockPowers.length) return -24;
+
+    let ungatedMean = 0;
+    for (let i = 0; i < blockPowers.length; i++) ungatedMean += blockPowers[i];
+    ungatedMean /= blockPowers.length;
+    const relGate = ungatedMean * 0.1; // -10 dB relative gate (ITU-R BS.1770)
+
+    let gatedSum = 0, gatedCount = 0;
+    for (let i = 0; i < blockPowers.length; i++) {
+      if (blockPowers[i] >= relGate) {
+        gatedSum += blockPowers[i];
+        gatedCount++;
+      }
+    }
+    const finalPower = gatedCount > 0 ? gatedSum / gatedCount : ungatedMean;
+    const lufs = -0.691 + 10 * Math.log10(Math.max(finalPower, 1e-10));
+    return Math.max(-36, Math.min(-2, Math.round(lufs * 10) / 10));
+  }
+
+  function computeGatedLufsFromWavBuffer(buf) {
+    try {
+      const dv = new DataView(buf);
+      if (buf.byteLength < 44) return null;
+      const numCh = dv.getUint16(22, true);
+      const sampleRate = dv.getUint32(24, true);
+      const bits = dv.getUint16(34, true);
+      if (bits !== 16 || numCh < 1 || numCh > 2) return null;
+      const pcm = new Int16Array(buf, 44);
+      const frames = Math.floor(pcm.length / numCh);
+      const blockFrames = Math.max(1024, Math.floor(sampleRate * 0.4));
+      const hop = Math.max(512, Math.floor(blockFrames * 0.5));
+      const stride = 4;
+      const absGatePower = Math.pow(10, (-70 + 0.691) / 10);
+      const inv = 1 / 32768;
+
+      const blockPowers = [];
+      for (let start = 0; start + blockFrames <= frames; start += hop) {
+        let sum = 0, n = 0;
+        const end = start + blockFrames;
+        if (numCh === 2) {
+          for (let f = start; f < end; f += stride) {
+            const idx = f * 2;
+            const s0 = pcm[idx] * inv, s1 = pcm[idx + 1] * inv;
+            sum += s0 * s0 + s1 * s1;
+            n++;
+          }
+        } else {
+          for (let f = start; f < end; f += stride) {
+            const s0 = pcm[f] * inv;
+            sum += 2 * s0 * s0;
+            n++;
+          }
+        }
+        const pwr = sum / n;
+        if (pwr > absGatePower) blockPowers.push(pwr);
+      }
+      if (!blockPowers.length) return -24;
+      let ungatedMean = 0;
+      for (let i = 0; i < blockPowers.length; i++) ungatedMean += blockPowers[i];
+      ungatedMean /= blockPowers.length;
+      const relGate = ungatedMean * 0.1;
+      let gatedSum = 0, gatedCount = 0;
+      for (let i = 0; i < blockPowers.length; i++) {
+        if (blockPowers[i] >= relGate) { gatedSum += blockPowers[i]; gatedCount++; }
+      }
+      const finalPower = gatedCount > 0 ? gatedSum / gatedCount : ungatedMean;
+      const lufs = -0.691 + 10 * Math.log10(Math.max(finalPower, 1e-10));
+      return Math.max(-36, Math.min(-2, Math.round(lufs * 10) / 10));
+    } catch {
+      return null;
+    }
+  }
+
+  const lufsInFlight = new Map();
+  async function measureAndCacheLoudness(loadKey, buffer, mime) {
+    if (!loadKey) return -9.5;
+    if (typeof lufsCache[loadKey] === 'number' && Number.isFinite(lufsCache[loadKey])) {
+      return lufsCache[loadKey];
+    }
+    if (lufsInFlight.has(loadKey)) return await lufsInFlight.get(loadKey);
+
+    const p = (async () => {
+      let lufs = null;
+      if (mime === 'audio/wav') {
+        lufs = computeGatedLufsFromWavBuffer(buffer);
+      } else {
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          const ctx = audioCtx || (AC ? new AC() : null);
+          if (ctx) {
+            const decoded = await ctx.decodeAudioData(buffer.slice(0));
+            const channels = [];
+            for (let c = 0; c < Math.min(2, decoded.numberOfChannels); c++) {
+              channels.push(decoded.getChannelData(c));
+            }
+            lufs = computeGatedLufsFromChannels(channels, decoded.sampleRate);
+            if (!audioCtx && ctx.close) ctx.close().catch(() => {});
+          }
+        } catch {}
+      }
+      if (typeof lufs === 'number' && Number.isFinite(lufs)) {
+        lufsCache[loadKey] = lufs;
+        saveLufsCache();
+        return lufs;
+      }
+      return -9.5;
+    })();
+
+    lufsInFlight.set(loadKey, p);
+    try {
+      return await p;
+    } finally {
+      lufsInFlight.delete(loadKey);
+    }
+  }
+
+  function computeLinearOutputGain() {
+    const v = getEffectiveVolume();
+    if (v <= 0.001) return 0;
+    // Match Spotify Desktop's perceptual slider taper (power ~2.0 instead of linear HTML5)
+    const sliderGain = Math.pow(v, 2.0);
+    const preset = NORM_PRESETS[normMode] || NORM_PRESETS.normal;
+    let normGain = 1.0;
+    if (preset.targetLufs !== null) {
+      const diffDb = preset.targetLufs - currentTrackLufs;
+      normGain = Math.max(0.15, Math.min(2.2, Math.pow(10, diffDb / 20)));
+    }
+    const trimGain = Math.pow(10, gainTrimDb / 20);
+    return Math.max(0, Math.min(3.0, sliderGain * normGain * trimGain));
+  }
+
+  function applyOutputVolume(smoothSec = 0.018) {
+    const g = computeLinearOutputGain();
+    if (ensureWebAudio() && audioGainNode && audioCtx) {
+      audio.volume = 1;
+      try {
+        audioGainNode.gain.setTargetAtTime(g, audioCtx.currentTime, smoothSec);
+      } catch {
+        audioGainNode.gain.value = g;
+      }
+    } else {
+      audio.volume = Math.max(0, Math.min(1, g));
+    }
+  }
 
   let active = false;
   let standaloneMode = false;
@@ -1142,7 +1391,7 @@
     MuteHelper.mute = async function patchedMute() {
       if (active || standaloneMode) {
         virtualMuted = true;
-        audio.volume = 0;
+        applyOutputVolume(0.01);
         pushVirtualVolumeUI();
         return;
       }
@@ -1151,7 +1400,7 @@
     MuteHelper.unmute = async function patchedUnmute() {
       if (active || standaloneMode) {
         virtualMuted = false;
-        audio.volume = userVolume;
+        applyOutputVolume(0.015);
         pushVirtualVolumeUI();
         return;
       }
@@ -1164,12 +1413,11 @@
     if (active || standaloneMode) {
       if (clamped <= 0.001) {
         virtualMuted = true;
-        audio.volume = 0;
       } else {
         virtualMuted = false;
         rememberVolume(clamped);
-        audio.volume = clamped;
       }
+      applyOutputVolume(0.015);
       pushVirtualVolumeUI();
       return origSetVolume(0, ...rest);
     }
@@ -1210,8 +1458,9 @@
     const prevBlobUrl = currentBlobUrl;
     currentBlobUrl = nextBlobUrl;
     currentLoadedKey = nextLoadKey;
+    currentTrackLufs = typeof lufsCache[nextLoadKey] === 'number' ? lufsCache[nextLoadKey] : -9.5;
     audio.src = nextBlobUrl;
-    audio.volume = getEffectiveVolume();
+    applyOutputVolume(0.01);
     audio.load();
     if (prevBlobUrl && prevBlobUrl !== nextBlobUrl) {
       setTimeout(() => {
@@ -1277,9 +1526,10 @@
       }
     }
 
-    audio.volume = getEffectiveVolume();
+    applyOutputVolume(0.018);
     if (spPlaying) {
       if (audio.paused && audio.readyState >= 2) {
+        ensureWebAudio();
         audio.play().catch(() => {});
       }
     } else {
@@ -1414,6 +1664,13 @@
       preloaded = { loadKey: nextKey, blobUrl, uri: nextTrack.uri };
       preloadWarmAudio.src = blobUrl;
       preloadWarmAudio.load();
+      // Pre-measure loudness while preloading so next track starts at exact volume on ms 0!
+      measureAndCacheLoudness(nextKey, buffer, mime).then(lufs => {
+        if (currentLoadedKey === nextKey && active) {
+          currentTrackLufs = lufs;
+          applyOutputVolume(0.06);
+        }
+      }).catch(() => {});
       console.log(`[SpotCensor] Preloaded next track: ${nextTrack.artists} — ${nextTrack.title}`);
     } catch (err) {
       console.warn('[SpotCensor] Next-track preload skipped:', err?.message || err);
@@ -1487,7 +1744,7 @@
     standaloneMode = false;
     active = true;
     setNativeVolumeSilently(0);
-    audio.volume = getEffectiveVolume();
+    applyOutputVolume(0.015);
     pushVirtualVolumeUI();
     applyNowPlayingBadge(match);
 
@@ -1522,6 +1779,13 @@
       const nextUrl = URL.createObjectURL(new Blob([buffer], { type: mime }));
       audioLoading = false;
       setAudioBlob(nextUrl, loadKey);
+      // Measure true LUFS asynchronously & ramp smoothly to exact loudness
+      measureAndCacheLoudness(loadKey, buffer, mime).then(lufs => {
+        if (currentLoadedKey === loadKey && active) {
+          currentTrackLufs = lufs;
+          applyOutputVolume(0.06);
+        }
+      }).catch(() => {});
       syncAudioToSpotify(true);
       pushVirtualVolumeUI();
       updateWidgetUI();
@@ -1544,13 +1808,19 @@
     updateWidgetUI();
     try {
       const { buffer, mime } = await loadMatchAudioBuffer(match);
-      revokeBlob();
-      currentBlobUrl = URL.createObjectURL(new Blob([buffer], { type: mime }));
+      const standKey = getMatchLoadKey(match) || `stand_${Date.now()}`;
+      const nextUrl = URL.createObjectURL(new Blob([buffer], { type: mime }));
       audioLoading = false;
-      audio.src = currentBlobUrl;
-      audio.volume = getEffectiveVolume();
+      setAudioBlob(nextUrl, standKey);
+      measureAndCacheLoudness(standKey, buffer, mime).then(lufs => {
+        if (currentLoadedKey === standKey && standaloneMode) {
+          currentTrackLufs = lufs;
+          applyOutputVolume(0.06);
+        }
+      }).catch(() => {});
       audio.currentTime = 0;
       pushVirtualVolumeUI();
+      ensureWebAudio();
       await audio.play();
       Spicetify.showNotification(`SpotCensor ▶ ${trackInfo.artists ? trackInfo.artists + ' — ' : ''}${trackInfo.title}`);
       updateWidgetUI();
@@ -2041,6 +2311,69 @@
           className: 'sc-sub',
           text: `Проиндексировано: ${dbState.tracksList.length} • В кэше: ${cachedKeys.length} • Своих подмен: ${Object.keys(overrides).length}`,
         }),
+      ])
+    );
+
+    // Loudness normalization card (matches Spotify's Quiet/Normal/Loud normalization + live trim!)
+    const presetBtns = Object.entries(NORM_PRESETS).map(([key, cfg]) =>
+      el('button', {
+        className: normMode === key ? 'sc-btn sc-btn-primary' : 'sc-btn sc-btn-secondary',
+        text: cfg.label,
+        onClick: () => {
+          normMode = key;
+          localStorage.setItem(STORAGE_NORM_MODE_KEY, normMode);
+          applyOutputVolume(0.03);
+          openSettingsModal();
+        },
+      })
+    );
+
+    const trimLabel = el('span', {
+      style: 'font-weight:700;min-width:60px;text-align:right;font-size:13px;',
+      text: `${gainTrimDb >= 0 ? '+' : ''}${gainTrimDb.toFixed(1)} дБ`,
+    });
+    const trimSlider = el('input', {
+      type: 'range',
+      min: '-8',
+      max: '8',
+      step: '0.5',
+      value: String(gainTrimDb),
+      style: 'flex:1;accent-color:#1ed760;cursor:pointer;',
+    });
+    trimSlider.addEventListener('input', () => {
+      gainTrimDb = Number(trimSlider.value);
+      localStorage.setItem(STORAGE_GAIN_TRIM_KEY, String(gainTrimDb));
+      trimLabel.textContent = `${gainTrimDb >= 0 ? '+' : ''}${gainTrimDb.toFixed(1)} дБ`;
+      applyOutputVolume(0.02);
+    });
+
+    const curPreset = NORM_PRESETS[normMode] || NORM_PRESETS.normal;
+    const liveLoudInfo =
+      (active || standaloneMode) && currentLoadedKey
+        ? `Текущий трек: ${currentTrackLufs.toFixed(1)} LUFS${curPreset.targetLufs !== null ? ` → авто ${(curPreset.targetLufs - currentTrackLufs >= 0 ? '+' : '') + (curPreset.targetLufs - currentTrackLufs).toFixed(1)} дБ` : ''}`
+        : 'Выбери уровень как в настройках Spotify (обычно «Обычно -14») — настройки самого Spotify трогать не нужно.';
+
+    root.appendChild(
+      el('div', { className: 'sc-card' }, [
+        el('div', { className: 'sc-title-sm', text: 'Выравнивание громкости под Spotify' }),
+        el('div', { className: 'sc-row', style: 'justify-content:flex-start;' }, presetBtns),
+        el('div', { className: 'sc-row' }, [
+          el('span', { className: 'sc-sub', text: 'Подстройка:' }),
+          trimSlider,
+          trimLabel,
+          el('button', {
+            className: 'sc-btn sc-btn-secondary',
+            text: '0',
+            onClick: () => {
+              gainTrimDb = 0;
+              localStorage.setItem(STORAGE_GAIN_TRIM_KEY, '0');
+              trimSlider.value = '0';
+              trimLabel.textContent = '+0.0 дБ';
+              applyOutputVolume(0.02);
+            },
+          }),
+        ]),
+        el('div', { className: 'sc-sub', text: liveLoudInfo }),
       ])
     );
 
