@@ -18,7 +18,12 @@
   </tr>
   <tr>
     <td align="center"><img alt="Поиск по базе FkCensorData" src="images/fkcensor-db.png" width="420" /><br/><sub>База FkCensor (3 400+ треков)</sub></td>
-    <td align="center"><img alt="Иконка SpotCensor в верхнем левом углу Spotify" src="images/topbar-icon.png" width="380" /><br/><sub>Иконка щита в верхнем левом углу Spotify</sub></td>
+    <td align="center">
+      <img alt="Иконка SpotCensor в верхнем левом углу Spotify" src="images/topbar-icon.png" width="340" /><br/>
+      <sub>Иконка щита в верхнем левом углу Spotify</sub><br/><br/>
+      <img alt="Контекстное меню трека SpotCensor" src="images/context-menu.jpg" width="340" /><br/>
+      <sub>Меню трека по ПКМ</sub>
+    </td>
   </tr>
 </table>
 
