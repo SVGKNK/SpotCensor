@@ -54,11 +54,12 @@
         display: inline-flex;
         align-items: center;
         gap: 4px;
-        margin-left: 6px;
-        padding: 1px 6px;
+        margin: 4px 0 0 0;
+        padding: 1px 7px;
         width: fit-content;
         max-width: max-content;
         align-self: flex-start;
+        justify-self: start;
         border-radius: 999px;
         font-size: 9px;
         font-weight: 700;
