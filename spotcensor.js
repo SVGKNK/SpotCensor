@@ -85,6 +85,10 @@
         background: #ffffff;
         box-shadow: 0 0 5px rgba(255, 255, 255, 0.7);
       }
+      .main-trackCreditsModal-mainSection:has(.sc-modal) {
+        display: flex !important;
+        flex-direction: column !important;
+      }
       .sc-modal {
         font-family: var(--font-family, inherit);
         color: var(--spice-text, #fff);
@@ -93,6 +97,18 @@
         gap: 14px;
         min-width: 480px;
         max-width: 100%;
+        flex: 1;
+        min-height: 0;
+        height: 100%;
+      }
+      .sc-card-fill {
+        flex: 1;
+        min-height: 0;
+      }
+      .sc-results-fill {
+        flex: 1;
+        min-height: 220px;
+        max-height: none !important;
       }
       .sc-card {
         background: rgba(255, 255, 255, 0.05);
@@ -3030,7 +3046,7 @@
       );
 
       const tabsBar = el('div', { className: 'sc-tabs' });
-      const contentBox = el('div', { style: 'display:flex;flex-direction:column;gap:12px;' });
+      const contentBox = el('div', { style: 'display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;' });
 
       const tabDefs = [
         { id: 'main', label: 'Главная' },
@@ -3326,7 +3342,7 @@
 
           const artistEntries = Object.entries(curList.artists);
           const trackEntries = Object.entries(curList.tracks);
-          const listCard = el('div', { className: 'sc-card' });
+          const listCard = el('div', { className: 'sc-card sc-card-fill' });
 
           const listHeader = el('div', { className: 'sc-row' }, [
             el('div', {
@@ -3385,7 +3401,7 @@
             }
 
             if (trackEntries.length) {
-              const tracksBox = el('div', { className: 'sc-results', style: 'max-height:190px;' });
+              const tracksBox = el('div', { className: 'sc-results sc-results-fill' });
               for (const [uri, info] of trackEntries) {
                 tracksBox.appendChild(
                   el('div', { className: 'sc-result-item' }, [
@@ -3535,12 +3551,12 @@
             ])
           );
 
-          const listCard = el('div', { className: 'sc-card' });
+          const listCard = el('div', { className: 'sc-card sc-card-fill' });
           const localSearchInput = el('input', {
             className: 'sc-input',
             placeholder: 'Поиск по моей базе...',
           });
-          const localListBox = el('div', { className: 'sc-results', style: 'max-height:240px;' });
+          const localListBox = el('div', { className: 'sc-results sc-results-fill' });
 
           const renderLocalList = () => {
             localListBox.innerHTML = '';
@@ -3652,17 +3668,17 @@
           contentBox.appendChild(listCard);
           renderLocalList();
         } else if (activeSettingsTab === 'db') {
-          const quickCard = el('div', { className: 'sc-card' }, [
+          const quickCard = el('div', { className: 'sc-card sc-card-fill' }, [
             el('div', { className: 'sc-title-sm', text: 'Поиск по базе FkCensorData' }),
           ]);
           const qInput = el('input', {
             className: 'sc-input',
             placeholder: 'Напиши артиста или трек (например: ЛСП, GONE.Fludd, 104)...',
           });
-          const qList = el('div', { className: 'sc-results', style: 'max-height:320px;' });
+          const qList = el('div', { className: 'sc-results sc-results-fill' });
 
           const renderQuick = q => {
-            const items = searchDatabase(q, 30);
+            const items = searchDatabase(q, 60);
             qList.innerHTML = '';
             if (!items.length) {
               qList.appendChild(el('div', { className: 'sc-sub', text: 'Ничего не найдено.' }));
