@@ -42,7 +42,14 @@
 
 Требуется десктопный Spotify и **[Spicetify](https://github.com/spicetify/cli)**.
 
-### Windows (быстрая установка)
+### Через Spicetify Marketplace (рекомендуется — в 1 клик)
+
+1. Установи [Spicetify](https://github.com/spicetify/cli) вместе со **Spicetify Marketplace**.
+2. Открой вкладку **Marketplace** внутри Spotify → раздел **Расширения (Extensions)**.
+3. Введи в поиск **`SpotCensor`** и нажми **Установить (Install)**.
+4. Перезапусти Spotify — готово!
+
+### Windows (через установщик `INSTALL.bat`)
 
 1. Скачай последний архив из **Releases** (или нажми `Code → Download ZIP`) и распакуй.
 2. Запусти **`INSTALL.bat`** (если [Spicetify](https://github.com/spicetify/cli) ещё не установлен — установщик сам предложит его поставить).
