@@ -65,9 +65,9 @@
         font-weight: 700;
         letter-spacing: 0.04em;
         text-transform: uppercase;
-        background: rgba(30, 215, 96, 0.16);
-        color: #1ed760;
-        border: 1px solid rgba(30, 215, 96, 0.45);
+        background: rgba(255, 255, 255, 0.12);
+        color: #ffffff;
+        border: 1px solid rgba(255, 255, 255, 0.35);
         cursor: pointer;
         vertical-align: middle;
         line-height: 14px;
@@ -75,15 +75,15 @@
         transition: background 0.15s ease, transform 0.15s ease;
       }
       .sc-badge:hover {
-        background: rgba(30, 215, 96, 0.28);
+        background: rgba(255, 255, 255, 0.22);
         transform: scale(1.03);
       }
       .sc-badge-dot {
-        width: 6px;
-        height: 6px;
+        width: 5px;
+        height: 5px;
         border-radius: 50%;
-        background: #1ed760;
-        box-shadow: 0 0 6px #1ed760;
+        background: #ffffff;
+        box-shadow: 0 0 5px rgba(255, 255, 255, 0.7);
       }
       .sc-modal {
         font-family: var(--font-family, inherit);
