@@ -562,6 +562,98 @@
       .sc-swatch-auto {
         background: conic-gradient(#1ed760, #3b82f6, #a855f7, #ec4899, #f97316, #1ed760);
       }
+      .sc-color-pop {
+        position: fixed;
+        z-index: 999998;
+        width: 224px;
+        padding: 10px;
+        border-radius: 12px;
+        background: rgba(24, 24, 24, 0.94);
+        backdrop-filter: blur(20px) saturate(160%);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6);
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        user-select: none;
+      }
+      .sc-cp-sv {
+        position: relative;
+        width: 100%;
+        height: 120px;
+        border-radius: 8px;
+        cursor: crosshair;
+        overflow: hidden;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+      }
+      .sc-cp-sv-white {
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(to right, #fff, rgba(255,255,255,0));
+      }
+      .sc-cp-sv-black {
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(to top, #000, rgba(0,0,0,0));
+      }
+      .sc-cp-thumb {
+        position: absolute;
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        border: 2px solid #fff;
+        box-shadow: 0 0 0 1px rgba(0,0,0,0.6), 0 2px 6px rgba(0,0,0,0.5);
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+      }
+      .sc-cp-hue {
+        position: relative;
+        width: 100%;
+        height: 12px;
+        border-radius: 999px;
+        background: linear-gradient(to right, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
+        cursor: pointer;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+      }
+      .sc-cp-hue-thumb {
+        position: absolute;
+        top: 50%;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: #fff;
+        border: 2px solid #fff;
+        box-shadow: 0 1px 4px rgba(0,0,0,0.65);
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+      }
+      .sc-cp-foot {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .sc-cp-preview {
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        flex-shrink: 0;
+      }
+      .sc-cp-hex {
+        flex: 1;
+        min-width: 0;
+        background: rgba(0, 0, 0, 0.35);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 7px;
+        padding: 4px 7px;
+        color: #fff;
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 12px;
+        outline: none;
+      }
+      .sc-cp-hex:focus {
+        border-color: var(--sc-accent);
+      }
       .sc-widget-active svg { color: var(--sc-accent) !important; filter: drop-shadow(0 0 5px var(--sc-accent-glow)); }
       .sc-widget-loading svg { color: #ffc107 !important; }
       .sc-widget-error svg { color: #ff6b6b !important; }
@@ -1006,6 +1098,187 @@
     return v && UI_THEMES[v] ? v : 'auto';
   })();
   let accentColor = localStorage.getItem(STORAGE_ACCENT_KEY) || 'auto';
+
+  function hexToHsv(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+    if (!m) return { h: 141, s: 0.86, v: 0.84 };
+    const n = parseInt(m[1], 16);
+    const r = ((n >> 16) & 255) / 255;
+    const g = ((n >> 8) & 255) / 255;
+    const b = (n & 255) / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+    let h = 0;
+    if (d !== 0) {
+      if (max === r) h = ((g - b) / d) % 6;
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h = Math.round(h * 60);
+      if (h < 0) h += 360;
+    }
+    return { h, s: max === 0 ? 0 : d / max, v: max };
+  }
+
+  function hsvToHex(h, s, v) {
+    const c = v * s;
+    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    const m = v - c;
+    let r = 0, g = 0, b = 0;
+    if (h < 60) [r, g, b] = [c, x, 0];
+    else if (h < 120) [r, g, b] = [x, c, 0];
+    else if (h < 180) [r, g, b] = [0, c, x];
+    else if (h < 240) [r, g, b] = [0, x, c];
+    else if (h < 300) [r, g, b] = [x, 0, c];
+    else [r, g, b] = [c, 0, x];
+    const to2 = f => Math.round((f + m) * 255).toString(16).padStart(2, '0');
+    return `#${to2(r)}${to2(g)}${to2(b)}`;
+  }
+
+  let activeColorPop = null;
+  function closeColorPopover() {
+    if (activeColorPop) {
+      activeColorPop.cleanup();
+      activeColorPop = null;
+    }
+  }
+
+  function openCustomColorPopover(anchorEl, onCommit) {
+    closeColorPopover();
+    hideHoverTip();
+
+    const startHex = /^#[0-9a-f]{6}$/i.test(accentColor) ? accentColor : '#1ed760';
+    let { h, s, v } = hexToHsv(startHex);
+    let rafId = 0;
+
+    const pop = el('div', { className: 'sc-color-pop' });
+    const svThumb = el('div', { className: 'sc-cp-thumb' });
+    const svBox = el('div', { className: 'sc-cp-sv' }, [
+      el('div', { className: 'sc-cp-sv-white' }),
+      el('div', { className: 'sc-cp-sv-black' }),
+      svThumb,
+    ]);
+    const hueThumb = el('div', { className: 'sc-cp-hue-thumb' });
+    const hueBar = el('div', { className: 'sc-cp-hue' }, [hueThumb]);
+    const previewDot = el('div', { className: 'sc-cp-preview' });
+    const hexInput = el('input', { className: 'sc-cp-hex', maxlength: '7', value: startHex });
+    const okBtn = el('button', {
+      className: 'sc-btn sc-btn-primary',
+      style: 'padding:4px 10px;font-size:12px;',
+      text: 'Ок',
+      onClick: () => {
+        const cur = hsvToHex(h, s, v);
+        applyAccentColor(cur, true);
+        closeColorPopover();
+        if (onCommit) onCommit(cur);
+      },
+    });
+
+    const syncUI = (persist = false) => {
+      const hex = hsvToHex(h, s, v);
+      const pureHue = hsvToHex(h, 1, 1);
+      svBox.style.background = pureHue;
+      svThumb.style.left = `${s * 100}%`;
+      svThumb.style.top = `${(1 - v) * 100}%`;
+      svThumb.style.background = hex;
+      hueThumb.style.left = `${(h / 360) * 100}%`;
+      hueThumb.style.background = pureHue;
+      previewDot.style.background = hex;
+      if (document.activeElement !== hexInput) hexInput.value = hex;
+      if (!rafId || persist) {
+        if (persist) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+          applyAccentColor(hex, true);
+        } else {
+          rafId = requestAnimationFrame(() => {
+            rafId = 0;
+            applyAccentColor(hsvToHex(h, s, v), false);
+          });
+        }
+      }
+    };
+
+    const bindDrag = (target, onMove) => {
+      target.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        target.setPointerCapture?.(e.pointerId);
+        onMove(e);
+        const move = ev => onMove(ev);
+        const up = () => {
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', up);
+          syncUI(true);
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+      });
+    };
+
+    bindDrag(svBox, e => {
+      const r = svBox.getBoundingClientRect();
+      s = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+      v = Math.max(0, Math.min(1, 1 - (e.clientY - r.top) / r.height));
+      syncUI(false);
+    });
+
+    bindDrag(hueBar, e => {
+      const r = hueBar.getBoundingClientRect();
+      h = Math.max(0, Math.min(359, Math.round(((e.clientX - r.left) / r.width) * 360)));
+      syncUI(false);
+    });
+
+    hexInput.addEventListener('input', () => {
+      const raw = hexInput.value.trim();
+      const normalized = raw.startsWith('#') ? raw : `#${raw}`;
+      if (/^#[0-9a-f]{6}$/i.test(normalized)) {
+        ({ h, s, v } = hexToHsv(normalized));
+        syncUI(true);
+      }
+    });
+    hexInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') okBtn.click();
+    });
+
+    pop.appendChild(svBox);
+    pop.appendChild(hueBar);
+    pop.appendChild(el('div', { className: 'sc-cp-foot' }, [previewDot, hexInput, okBtn]));
+    document.body.appendChild(pop);
+
+    // Position cleanly near anchor
+    const aRect = anchorEl.getBoundingClientRect();
+    const pRect = pop.getBoundingClientRect();
+    let left = aRect.right - pRect.width;
+    left = Math.max(12, Math.min(window.innerWidth - pRect.width - 12, left));
+    let top = aRect.bottom + 8;
+    if (top + pRect.height > window.innerHeight - 12) top = aRect.top - pRect.height - 8;
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+    syncUI(false);
+
+    const onOutside = e => {
+      if (!pop.contains(e.target) && e.target !== anchorEl) {
+        const cur = hsvToHex(h, s, v);
+        applyAccentColor(cur, true);
+        closeColorPopover();
+        if (onCommit) onCommit(cur);
+      }
+    };
+    const onKey = e => {
+      if (e.key === 'Escape') closeColorPopover();
+    };
+    setTimeout(() => {
+      document.addEventListener('mousedown', onOutside, true);
+      document.addEventListener('keydown', onKey, true);
+    }, 0);
+
+    activeColorPop = {
+      cleanup() {
+        cancelAnimationFrame(rafId);
+        document.removeEventListener('mousedown', onOutside, true);
+        document.removeEventListener('keydown', onKey, true);
+        pop.remove();
+      },
+    };
+  }
 
   function isLightHex(hex) {
     const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
@@ -3470,34 +3743,17 @@
           );
 
           const isPresetColor = ACCENT_SWATCHES.some(s => s.id === accentColor);
-          const customColorInput = el('input', {
-            type: 'color',
-            value: /^#[0-9a-f]{6}$/i.test(accentColor) ? accentColor : '#1ed760',
-            style: 'position:absolute;opacity:0;width:0;height:0;pointer-events:none;',
-          });
-          let colorRafId = 0;
-          let pendingColor = null;
-          customColorInput.addEventListener('input', () => {
-            pendingColor = customColorInput.value;
-            if (colorRafId) return;
-            colorRafId = requestAnimationFrame(() => {
-              colorRafId = 0;
-              if (pendingColor) applyAccentColor(pendingColor, false);
-            });
-          });
-          customColorInput.addEventListener('change', () => {
-            applyAccentColor(customColorInput.value, true);
-            renderSettingsModal();
-          });
-
           const customSwatchBtn = withTip(
             el('button', {
               className: `sc-swatch${!isPresetColor && accentColor !== 'auto' ? ' active' : ''}`,
               style: !isPresetColor && accentColor !== 'auto' ? `background:${accentColor};` : '',
               text: !isPresetColor && accentColor !== 'auto' ? '' : '+',
-              onClick: () => customColorInput.click(),
+              onClick: e => {
+                e.stopPropagation();
+                openCustomColorPopover(e.currentTarget, () => renderSettingsModal());
+              },
             }),
-            'Выбрать любой свой цвет акцента.'
+            'Открыть палитру и выбрать любой свой цвет акцента.'
           );
 
           const swatchesWrap = el('div', { className: 'sc-swatches' }, [
@@ -3507,14 +3763,14 @@
                   className: `sc-swatch${sw.id === 'auto' ? ' sc-swatch-auto' : ''}${accentColor === sw.id ? ' active' : ''}`,
                   style: sw.color ? `background:${sw.color};` : '',
                   onClick: () => {
-                    applyAccentColor(sw.id);
+                    closeColorPopover();
+                    applyAccentColor(sw.id, true);
                     renderSettingsModal();
                   },
                 }),
                 sw.id === 'auto' ? 'Цвет из активной темы (авто).' : `Акцент: ${sw.label}`
               )
             ),
-            customColorInput,
             customSwatchBtn,
           ]);
 
