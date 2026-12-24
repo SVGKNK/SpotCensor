@@ -85,11 +85,15 @@
         background: #ffffff;
         box-shadow: 0 0 5px rgba(255, 255, 255, 0.7);
       }
+      .main-trackCreditsModal-header:has(+ .main-trackCreditsModal-mainSection .sc-modal) {
+        padding: 20px 24px 10px 24px !important;
+        align-items: center !important;
+      }
       .main-trackCreditsModal-mainSection:has(.sc-modal) {
         display: flex !important;
         flex-direction: column !important;
         overflow: hidden !important;
-        padding-bottom: 20px !important;
+        padding: 0 24px 14px 24px !important;
       }
       .sc-modal {
         font-family: var(--font-family, inherit);
@@ -101,9 +105,27 @@
         max-width: 100%;
         flex: 1;
         min-height: 0;
-        height: calc(78vh - 108px);
+        height: calc(78vh - 104px);
         max-height: 620px;
         overflow: hidden;
+      }
+      .sc-ver-footer {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        flex-shrink: 0;
+        margin-top: -2px;
+      }
+      .sc-ver-pill {
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.03em;
+        color: rgba(255, 255, 255, 0.45);
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.11);
+        border-radius: 6px;
+        padding: 2px 8px;
+        user-select: none;
       }
       .sc-card-fill {
         flex: 1;
@@ -3013,7 +3035,7 @@
     const root = el('div', { className: 'sc-modal' });
     // Call PopupModal.display ONCE so clicking controls never collapses/closes the modal!
     Spicetify.PopupModal.display({
-      title: `SpotCensor v${VERSION}`,
+      title: 'SpotCensor',
       content: root,
       isLarge: true,
     });
@@ -3752,6 +3774,11 @@
 
       root.appendChild(tabsBar);
       root.appendChild(contentBox);
+      root.appendChild(
+        el('div', { className: 'sc-ver-footer' }, [
+          el('span', { className: 'sc-ver-pill', text: `v${VERSION}` }),
+        ])
+      );
       renderTabBody();
     }
 
