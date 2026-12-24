@@ -164,6 +164,18 @@
       .sc-btn-primary { background: #1ed760; color: #000; }
       .sc-btn-secondary { background: rgba(255,255,255,0.12); color: #fff; }
       .sc-btn-danger { background: rgba(244,67,54,0.2); color: #ff6b6b; border: 1px solid rgba(244,67,54,0.35); }
+      .sc-icon-btn {
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border-radius: 50%;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .sc-btn svg {
+        display: block;
+        flex-shrink: 0;
+      }
       .sc-input {
         width: 100%;
         box-sizing: border-box;
@@ -2478,6 +2490,11 @@
   }, 300);
 
   const ICON_SVG = `<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M8 1L2 3.5v4.3c0 3.7 2.6 6.9 6 7.7 3.4-.8 6-4 6-7.7V3.5L8 1zm0 1.6l4.5 1.9v3.3c0 2.9-1.9 5.5-4.5 6.2-2.6-.7-4.5-3.3-4.5-6.2V4.5L8 2.6zm-.8 2.7L5.5 8.8h2l-.7 2.9 3.7-4.2h-2l.7-2.2H7.2z"/></svg>`;
+  const SVG_PLAY = `<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="M4 2.8v10.4a.6.6 0 0 0 .92.51l8.6-5.2a.6.6 0 0 0 0-1.02l-8.6-5.2A.6.6 0 0 0 4 2.8z"/></svg>`;
+  const SVG_EDIT = `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11.3 2.5a1.5 1.5 0 0 1 2.1 2.1L5.6 12.4 2.5 13.5l1.1-3.1 7.7-7.9z"/></svg>`;
+  const SVG_CLOSE = `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
+  const SVG_REFRESH = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.5v2.8h-2.8"/></svg>`;
+  const SVG_DOWNLOAD = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v7.5m0 0l-3-3m3 3l3-3M3 12.5h10"/></svg>`;
 
   const playbarWidget = new Spicetify.Playbar.Widget(
     'SpotCensor',
@@ -2711,7 +2728,7 @@
           withTip(
             el('button', {
               className: 'sc-btn sc-btn-secondary',
-              text: '💾 Скачать MP3',
+              html: `${SVG_DOWNLOAD}<span>Скачать MP3</span>`,
               onClick: async e => {
                 const btn = e.currentTarget;
                 btn.disabled = true;
@@ -2726,7 +2743,7 @@
                   Spicetify.showNotification(`Ошибка: ${err.message}`, true);
                 } finally {
                   btn.disabled = false;
-                  btn.textContent = '💾 Скачать MP3';
+                  btn.innerHTML = `${SVG_DOWNLOAD}<span>Скачать MP3</span>`;
                 }
               },
             }),
@@ -3173,7 +3190,7 @@
           const refreshBtn = withTip(
             el('button', {
               className: 'sc-btn sc-btn-secondary',
-              text: dbState.loading ? 'Обновление...' : '↻ Обновить базу',
+              html: dbState.loading ? '<span>Обновление...</span>' : `${SVG_REFRESH}<span>Обновить базу</span>`,
               disabled: dbState.loading ? 'true' : null,
               onClick: async () => {
                 refreshBtn.disabled = true;
@@ -3410,9 +3427,8 @@
                       info.artists ? el('div', { className: 'sc-truncate sc-sub', text: info.artists }) : null,
                     ]),
                     el('button', {
-                      className: 'sc-btn sc-btn-danger',
-                      style: 'padding:4px 10px;font-size:12px;',
-                      text: '✕',
+                      className: 'sc-btn sc-btn-danger sc-icon-btn',
+                      html: SVG_CLOSE,
                       onClick: () => {
                         delete curList.tracks[uri];
                         saveLists();
@@ -3616,9 +3632,8 @@
                   el('div', { style: 'display:flex;gap:6px;flex-shrink:0;' }, [
                     withTip(
                       el('button', {
-                        className: 'sc-btn sc-btn-secondary',
-                        style: 'padding:4px 10px;font-size:12px;',
-                        text: '▶',
+                        className: 'sc-btn sc-btn-secondary sc-icon-btn',
+                        html: SVG_PLAY,
                         onClick: () => {
                           playStandalone(
                             { matched: true, mode: 'local', source: 'localdb', audioKey: item.audioKey },
@@ -3630,9 +3645,8 @@
                     ),
                     withTip(
                       el('button', {
-                        className: 'sc-btn sc-btn-secondary',
-                        style: 'padding:4px 10px;font-size:12px;',
-                        text: '✎',
+                        className: 'sc-btn sc-btn-secondary sc-icon-btn',
+                        html: SVG_EDIT,
                         onClick: () => {
                           editingId = item.id;
                           renderLocalList();
@@ -3642,9 +3656,8 @@
                     ),
                     withTip(
                       el('button', {
-                        className: 'sc-btn sc-btn-danger',
-                        style: 'padding:4px 10px;font-size:12px;',
-                        text: '✕',
+                        className: 'sc-btn sc-btn-danger sc-icon-btn',
+                        html: SVG_CLOSE,
                         onClick: async () => {
                           await removeFromLocalDb(item.id);
                           evaluateCurrentTrack(true);
@@ -3696,7 +3709,7 @@
                   ]),
                   el('button', {
                     className: 'sc-btn sc-btn-secondary',
-                    text: '▶ Тест',
+                    html: `${SVG_PLAY}<span>Тест</span>`,
                     onClick: () => {
                       playStandalone(
                         { mode: 'fk', ymTrackId: item.id, remoteAudioUrl: item.audioUrl, source: 'fkcensor' },
