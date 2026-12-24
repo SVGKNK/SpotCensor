@@ -15,6 +15,7 @@
   const STORAGE_AUTO_KEY = 'spotcensor:autoMatch';
   const STORAGE_BADGE_KEY = 'spotcensor:showBadge';
   const STORAGE_THEME_KEY = 'spotcensor:uiTheme';
+  const STORAGE_ACCENT_KEY = 'spotcensor:accentColor';
   const STORAGE_OVERRIDES_KEY = 'spotcensor:overrides_v2';
   const STORAGE_LISTS_KEY = 'spotcensor:lists_v1';
   const STORAGE_LOCAL_DB_KEY = 'spotcensor:localDb_v1';
@@ -25,6 +26,18 @@
     mono: { label: 'Моно', tip: 'Строгий чёрно-белый минимализм без цветных акцентов.' },
     glass: { label: 'Стекло', tip: 'Полупрозрачный glassmorphism с размытием фона и акцентом темы Spotify.' },
   };
+
+  const ACCENT_SWATCHES = [
+    { id: 'auto', color: null, label: 'Из темы' },
+    { id: '#1ed760', color: '#1ed760', label: 'Зелёный' },
+    { id: '#ffffff', color: '#ffffff', label: 'Белый' },
+    { id: '#3b82f6', color: '#3b82f6', label: 'Синий' },
+    { id: '#a855f7', color: '#a855f7', label: 'Фиолетовый' },
+    { id: '#ec4899', color: '#ec4899', label: 'Розовый' },
+    { id: '#ef4444', color: '#ef4444', label: 'Красный' },
+    { id: '#f97316', color: '#f97316', label: 'Оранжевый' },
+    { id: '#14b8a6', color: '#14b8a6', label: 'Бирюзовый' },
+  ];
   const STORAGE_NORM_MODE_KEY = 'spotcensor:normMode';
   const STORAGE_GAIN_TRIM_KEY = 'spotcensor:gainTrimDb';
   const STORAGE_LUFS_CACHE_KEY = 'spotcensor:lufsCache_v1';
@@ -511,6 +524,40 @@
         accent-color: var(--sc-accent);
         cursor: pointer;
       }
+      .sc-swatches {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .sc-swatch {
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        padding: 0;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: transform 0.12s ease, box-shadow 0.12s ease;
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 10px;
+        line-height: 1;
+        color: #fff;
+        background: rgba(255, 255, 255, 0.12);
+      }
+      .sc-swatch:hover {
+        transform: scale(1.22);
+      }
+      .sc-swatch.active {
+        transform: scale(1.18);
+        box-shadow: 0 0 0 2px rgba(18, 18, 18, 0.9), 0 0 0 3.5px #ffffff;
+      }
+      .sc-swatch-auto {
+        background: conic-gradient(#1ed760, #3b82f6, #a855f7, #ec4899, #f97316, #1ed760);
+      }
       .sc-widget-active svg { color: var(--sc-accent) !important; filter: drop-shadow(0 0 5px var(--sc-accent-glow)); }
       .sc-widget-loading svg { color: #ffc107 !important; }
       .sc-widget-error svg { color: #ff6b6b !important; }
@@ -954,12 +1001,44 @@
     const v = localStorage.getItem(STORAGE_THEME_KEY);
     return v && UI_THEMES[v] ? v : 'auto';
   })();
+  let accentColor = localStorage.getItem(STORAGE_ACCENT_KEY) || 'auto';
+
+  function isLightHex(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+    if (!m) return true;
+    const n = parseInt(m[1], 16);
+    const r = (n >> 16) & 255;
+    const g = (n >> 8) & 255;
+    const b = n & 255;
+    return (0.299 * r + 0.587 * g + 0.114 * b) > 155;
+  }
+
+  function applyAccentColor(nextColor) {
+    if (typeof nextColor === 'string') {
+      accentColor = nextColor;
+      try { localStorage.setItem(STORAGE_ACCENT_KEY, accentColor); } catch {}
+    }
+    const rootStyle = document.documentElement.style;
+    if (!accentColor || accentColor === 'auto') {
+      rootStyle.removeProperty('--sc-accent');
+      rootStyle.removeProperty('--sc-accent-fg');
+      rootStyle.removeProperty('--sc-accent-soft');
+      rootStyle.removeProperty('--sc-accent-glow');
+    } else {
+      rootStyle.setProperty('--sc-accent', accentColor);
+      rootStyle.setProperty('--sc-accent-fg', isLightHex(accentColor) ? '#0c0c0c' : '#ffffff');
+      rootStyle.setProperty('--sc-accent-soft', `color-mix(in srgb, ${accentColor} 18%, transparent)`);
+      rootStyle.setProperty('--sc-accent-glow', `color-mix(in srgb, ${accentColor} 55%, transparent)`);
+    }
+  }
+
   function applyUiTheme(nextTheme) {
     if (nextTheme && UI_THEMES[nextTheme]) {
       uiTheme = nextTheme;
       try { localStorage.setItem(STORAGE_THEME_KEY, uiTheme); } catch {}
     }
     document.documentElement.dataset.scTheme = uiTheme;
+    applyAccentColor(accentColor);
   }
   applyUiTheme(uiTheme);
   let normMode = (() => {
@@ -3384,6 +3463,48 @@
             )
           );
 
+          const isPresetColor = ACCENT_SWATCHES.some(s => s.id === accentColor);
+          const customColorInput = el('input', {
+            type: 'color',
+            value: /^#[0-9a-f]{6}$/i.test(accentColor) ? accentColor : '#1ed760',
+            style: 'position:absolute;opacity:0;width:0;height:0;pointer-events:none;',
+          });
+          customColorInput.addEventListener('input', () => {
+            applyAccentColor(customColorInput.value);
+          });
+          customColorInput.addEventListener('change', () => {
+            applyAccentColor(customColorInput.value);
+            renderSettingsModal();
+          });
+
+          const customSwatchBtn = withTip(
+            el('button', {
+              className: `sc-swatch${!isPresetColor && accentColor !== 'auto' ? ' active' : ''}`,
+              style: !isPresetColor && accentColor !== 'auto' ? `background:${accentColor};` : '',
+              text: !isPresetColor && accentColor !== 'auto' ? '' : '+',
+              onClick: () => customColorInput.click(),
+            }),
+            'Выбрать любой свой цвет акцента.'
+          );
+
+          const swatchesWrap = el('div', { className: 'sc-swatches' }, [
+            ...ACCENT_SWATCHES.map(sw =>
+              withTip(
+                el('button', {
+                  className: `sc-swatch${sw.id === 'auto' ? ' sc-swatch-auto' : ''}${accentColor === sw.id ? ' active' : ''}`,
+                  style: sw.color ? `background:${sw.color};` : '',
+                  onClick: () => {
+                    applyAccentColor(sw.id);
+                    renderSettingsModal();
+                  },
+                }),
+                sw.id === 'auto' ? 'Цвет из активной темы (авто).' : `Акцент: ${sw.label}`
+              )
+            ),
+            customColorInput,
+            customSwatchBtn,
+          ]);
+
           contentBox.appendChild(
             el('div', { className: 'sc-card' }, [
               withTip(
@@ -3392,6 +3513,13 @@
                   themeSeg,
                 ]),
                 'Выбери тему окна SpotCensor. «Авто» подстраивается под твою тему Spotify / Spicetify.'
+              ),
+              withTip(
+                el('div', { className: 'sc-setting-row' }, [
+                  el('span', { className: 'sc-sub', text: 'Цвет акцента:' }),
+                  swatchesWrap,
+                ]),
+                'Мини-переключатель цвета кнопок, тумблеров и иконки щита.'
               ),
               withTip(
                 el('div', { className: 'sc-setting-row' }, [
