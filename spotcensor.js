@@ -89,11 +89,16 @@
         padding: 20px 24px 10px 24px !important;
         align-items: center !important;
       }
+      .main-trackCreditsModal-header:has(+ .main-trackCreditsModal-mainSection .sc-modal) h1 {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 10px !important;
+      }
       .main-trackCreditsModal-mainSection:has(.sc-modal) {
         display: flex !important;
         flex-direction: column !important;
         overflow: hidden !important;
-        padding: 0 24px 14px 24px !important;
+        padding: 0 24px 20px 24px !important;
       }
       .sc-modal {
         font-family: var(--font-family, inherit);
@@ -109,20 +114,14 @@
         max-height: 620px;
         overflow: hidden;
       }
-      .sc-ver-footer {
-        display: flex;
-        justify-content: flex-end;
-        align-items: center;
-        flex-shrink: 0;
-        margin-top: -2px;
-      }
       .sc-ver-pill {
         font-size: 11px;
         font-weight: 600;
         letter-spacing: 0.03em;
-        color: rgba(255, 255, 255, 0.45);
-        background: rgba(255, 255, 255, 0.04);
-        border: 1px solid rgba(255, 255, 255, 0.11);
+        line-height: 16px;
+        color: rgba(255, 255, 255, 0.52);
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.14);
         border-radius: 6px;
         padding: 2px 8px;
         user-select: none;
@@ -3039,6 +3038,13 @@
       content: root,
       isLarge: true,
     });
+    // Place version pill right next to the SpotCensor header title
+    requestAnimationFrame(() => {
+      const h1 = document.querySelector('.main-trackCreditsModal-header h1');
+      if (h1 && !h1.querySelector('.sc-ver-pill')) {
+        h1.appendChild(el('span', { className: 'sc-ver-pill', text: `v${VERSION}` }));
+      }
+    });
 
     async function renderSettingsModal() {
       hideHoverTip();
@@ -3774,11 +3780,6 @@
 
       root.appendChild(tabsBar);
       root.appendChild(contentBox);
-      root.appendChild(
-        el('div', { className: 'sc-ver-footer' }, [
-          el('span', { className: 'sc-ver-pill', text: `v${VERSION}` }),
-        ])
-      );
       renderTabBody();
     }
 
