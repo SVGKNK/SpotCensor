@@ -3,7 +3,7 @@
 // DESCRIPTION: Standalone uncensored audio replacement for Spotify Desktop (FkCensorData 3300+ tracks + local files). Zero server required!
 
 (function SpotCensorMain() {
-  const VERSION = '2.5.0';
+  const VERSION = '2.6.0';
   const FKCENSOR_LIST_URL = 'https://raw.githubusercontent.com/fcensor-data/FkCensorData/main/list_v2.json';
   const FKCENSOR_README_URL = 'https://raw.githubusercontent.com/fcensor-data/FkCensorData/main/README.md';
   const AAC_DECODER_URL = 'https://cdn.jsdelivr.net/npm/@wasm-audio-decoders/aac@0.0.1/dist/aac-decoder.min.js';
@@ -14,9 +14,17 @@
   const STORAGE_ENABLED_KEY = 'spotcensor:enabled';
   const STORAGE_AUTO_KEY = 'spotcensor:autoMatch';
   const STORAGE_BADGE_KEY = 'spotcensor:showBadge';
+  const STORAGE_THEME_KEY = 'spotcensor:uiTheme';
   const STORAGE_OVERRIDES_KEY = 'spotcensor:overrides_v2';
   const STORAGE_LISTS_KEY = 'spotcensor:lists_v1';
   const STORAGE_LOCAL_DB_KEY = 'spotcensor:localDb_v1';
+
+  const UI_THEMES = {
+    auto: { label: 'Авто', tip: 'Автоматически подстраивается под цвета твоей текущей темы Spotify / Spicetify.' },
+    spotify: { label: 'Spotify', tip: 'Классический фирменный стиль Spotify с ярко-зелёным акцентом.' },
+    mono: { label: 'Моно', tip: 'Строгий чёрно-белый минимализм без цветных акцентов.' },
+    glass: { label: 'Стекло', tip: 'Полупрозрачный glassmorphism с размытием фона и акцентом темы Spotify.' },
+  };
   const STORAGE_NORM_MODE_KEY = 'spotcensor:normMode';
   const STORAGE_GAIN_TRIM_KEY = 'spotcensor:gainTrimDb';
   const STORAGE_LUFS_CACHE_KEY = 'spotcensor:lufsCache_v1';
@@ -50,6 +58,67 @@
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = `
+      :root,
+      :root[data-sc-theme="auto"] {
+        --sc-accent: var(--spice-button, var(--essential-bright-accent, #1ed760));
+        --sc-accent-fg: var(--spice-main, #000000);
+        --sc-accent-soft: color-mix(in srgb, var(--sc-accent) 18%, transparent);
+        --sc-accent-glow: color-mix(in srgb, var(--sc-accent) 55%, transparent);
+        --sc-text: var(--spice-text, #ffffff);
+        --sc-subtext: var(--spice-subtext, #b3b3b3);
+        --sc-card-bg: color-mix(in srgb, var(--spice-card, #1e1e1e) 55%, rgba(255, 255, 255, 0.04));
+        --sc-card-border: color-mix(in srgb, var(--sc-text) 11%, transparent);
+        --sc-surface: color-mix(in srgb, var(--spice-main, #121212) 60%, rgba(0, 0, 0, 0.35));
+        --sc-item-bg: color-mix(in srgb, var(--sc-text) 5%, transparent);
+        --sc-item-hover: color-mix(in srgb, var(--sc-text) 10%, transparent);
+        --sc-btn-sec-bg: color-mix(in srgb, var(--sc-text) 12%, transparent);
+        --sc-blur: none;
+      }
+      :root[data-sc-theme="spotify"] {
+        --sc-accent: #1ed760;
+        --sc-accent-fg: #000000;
+        --sc-accent-soft: rgba(30, 215, 96, 0.16);
+        --sc-accent-glow: rgba(30, 215, 96, 0.55);
+        --sc-text: #ffffff;
+        --sc-subtext: #b3b3b3;
+        --sc-card-bg: rgba(255, 255, 255, 0.05);
+        --sc-card-border: rgba(255, 255, 255, 0.09);
+        --sc-surface: rgba(0, 0, 0, 0.35);
+        --sc-item-bg: rgba(255, 255, 255, 0.04);
+        --sc-item-hover: rgba(255, 255, 255, 0.09);
+        --sc-btn-sec-bg: rgba(255, 255, 255, 0.12);
+        --sc-blur: none;
+      }
+      :root[data-sc-theme="mono"] {
+        --sc-accent: #ffffff;
+        --sc-accent-fg: #0c0c0c;
+        --sc-accent-soft: rgba(255, 255, 255, 0.14);
+        --sc-accent-glow: rgba(255, 255, 255, 0.5);
+        --sc-text: #f5f5f5;
+        --sc-subtext: #9e9e9e;
+        --sc-card-bg: rgba(255, 255, 255, 0.04);
+        --sc-card-border: rgba(255, 255, 255, 0.12);
+        --sc-surface: rgba(0, 0, 0, 0.42);
+        --sc-item-bg: rgba(255, 255, 255, 0.035);
+        --sc-item-hover: rgba(255, 255, 255, 0.09);
+        --sc-btn-sec-bg: rgba(255, 255, 255, 0.1);
+        --sc-blur: none;
+      }
+      :root[data-sc-theme="glass"] {
+        --sc-accent: var(--spice-button, var(--essential-bright-accent, #1ed760));
+        --sc-accent-fg: #000000;
+        --sc-accent-soft: color-mix(in srgb, var(--sc-accent) 20%, transparent);
+        --sc-accent-glow: color-mix(in srgb, var(--sc-accent) 60%, transparent);
+        --sc-text: #ffffff;
+        --sc-subtext: rgba(255, 255, 255, 0.72);
+        --sc-card-bg: rgba(255, 255, 255, 0.07);
+        --sc-card-border: rgba(255, 255, 255, 0.16);
+        --sc-surface: rgba(0, 0, 0, 0.25);
+        --sc-item-bg: rgba(255, 255, 255, 0.06);
+        --sc-item-hover: rgba(255, 255, 255, 0.13);
+        --sc-btn-sec-bg: rgba(255, 255, 255, 0.14);
+        --sc-blur: blur(16px);
+      }
       .sc-badge {
         display: inline-flex;
         align-items: center;
@@ -85,9 +154,22 @@
         background: #ffffff;
         box-shadow: 0 0 5px rgba(255, 255, 255, 0.7);
       }
+      .main-trackCreditsModal-container:has(.sc-modal) {
+        height: min(680px, 82vh) !important;
+        max-height: 82vh !important;
+        display: flex !important;
+        flex-direction: column !important;
+        overflow: hidden !important;
+      }
+      :root[data-sc-theme="glass"] .main-trackCreditsModal-container:has(.sc-modal) {
+        background: color-mix(in srgb, var(--spice-main, #121212) 72%, transparent) !important;
+        backdrop-filter: blur(22px) saturate(140%) !important;
+        border: 1px solid rgba(255, 255, 255, 0.14) !important;
+      }
       .main-trackCreditsModal-header:has(+ .main-trackCreditsModal-mainSection .sc-modal) {
         padding: 20px 24px 10px 24px !important;
         align-items: center !important;
+        flex-shrink: 0 !important;
       }
       .main-trackCreditsModal-header:has(+ .main-trackCreditsModal-mainSection .sc-modal) h1 {
         display: inline-flex !important;
@@ -95,23 +177,25 @@
         gap: 10px !important;
       }
       .main-trackCreditsModal-mainSection:has(.sc-modal) {
+        flex: 1 1 auto !important;
+        min-height: 0 !important;
         display: flex !important;
         flex-direction: column !important;
         overflow: hidden !important;
         padding: 0 24px 20px 24px !important;
+        box-sizing: border-box !important;
       }
       .sc-modal {
         font-family: var(--font-family, inherit);
-        color: var(--spice-text, #fff);
+        color: var(--sc-text);
         display: flex;
         flex-direction: column;
         gap: 12px;
         min-width: 480px;
         max-width: 100%;
-        flex: 1;
+        flex: 1 1 auto;
         min-height: 0;
-        height: calc(78vh - 104px);
-        max-height: 620px;
+        height: 100%;
         overflow: hidden;
       }
       .sc-ver-pill {
@@ -119,9 +203,9 @@
         font-weight: 600;
         letter-spacing: 0.03em;
         line-height: 16px;
-        color: rgba(255, 255, 255, 0.52);
-        background: rgba(255, 255, 255, 0.06);
-        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: var(--sc-subtext);
+        background: var(--sc-item-bg);
+        border: 1px solid var(--sc-card-border);
         border-radius: 6px;
         padding: 2px 8px;
         user-select: none;
@@ -139,8 +223,9 @@
         padding-right: 4px;
       }
       .sc-card {
-        background: rgba(255, 255, 255, 0.05);
-        border: 1px solid rgba(255, 255, 255, 0.09);
+        background: var(--sc-card-bg);
+        border: 1px solid var(--sc-card-border);
+        backdrop-filter: var(--sc-blur);
         border-radius: 10px;
         padding: 12px 14px;
         display: flex;
@@ -159,7 +244,7 @@
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.06em;
-        color: var(--spice-subtext, #b3b3b3);
+        color: var(--sc-subtext);
       }
       .sc-pill {
         display: inline-flex;
@@ -170,10 +255,10 @@
         font-size: 12px;
         font-weight: 600;
       }
-      .sc-pill.green { background: rgba(30,215,96,0.16); color: #1ed760; }
+      .sc-pill.green { background: var(--sc-accent-soft); color: var(--sc-accent); }
       .sc-pill.yellow { background: rgba(255,193,7,0.16); color: #ffc107; }
       .sc-pill.red { background: rgba(244,67,54,0.16); color: #ff6b6b; }
-      .sc-pill.gray { background: rgba(255,255,255,0.08); color: #b3b3b3; }
+      .sc-pill.gray { background: var(--sc-item-hover); color: var(--sc-subtext); }
       .sc-btn {
         border: none;
         border-radius: 999px;
@@ -189,8 +274,8 @@
       .sc-btn:hover { opacity: 0.9; }
       .sc-btn:active { transform: scale(0.97); }
       .sc-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-      .sc-btn-primary { background: #1ed760; color: #000; }
-      .sc-btn-secondary { background: rgba(255,255,255,0.12); color: #fff; }
+      .sc-btn-primary { background: var(--sc-accent); color: var(--sc-accent-fg); }
+      .sc-btn-secondary { background: var(--sc-btn-sec-bg); color: var(--sc-text); }
       .sc-btn-danger { background: rgba(244,67,54,0.2); color: #ff6b6b; border: 1px solid rgba(244,67,54,0.35); }
       .sc-icon-btn {
         width: 28px;
@@ -207,40 +292,41 @@
       .sc-input {
         width: 100%;
         box-sizing: border-box;
-        background: rgba(0,0,0,0.35);
-        border: 1px solid rgba(255,255,255,0.16);
+        background: var(--sc-surface);
+        border: 1px solid var(--sc-card-border);
         border-radius: 8px;
         padding: 8px 10px;
-        color: #fff;
+        color: var(--sc-text);
         font-size: 13px;
         outline: none;
       }
-      .sc-input:focus { border-color: #1ed760; }
+      .sc-input:focus { border-color: var(--sc-accent); }
       .sc-tabs {
         display: flex;
         gap: 6px;
-        border-bottom: 1px solid rgba(255,255,255,0.1);
+        border-bottom: 1px solid var(--sc-card-border);
         padding-bottom: 8px;
+        flex-shrink: 0;
       }
       .sc-tab {
         padding: 6px 12px;
         border-radius: 8px;
         background: transparent;
         border: none;
-        color: var(--spice-subtext, #b3b3b3);
+        color: var(--sc-subtext);
         font-weight: 700;
         font-size: 13px;
         cursor: pointer;
         transition: background 0.15s ease, color 0.15s ease;
       }
       .sc-tab.active {
-        background: rgba(255,255,255,0.12);
-        color: #fff;
+        background: var(--sc-btn-sec-bg);
+        color: var(--sc-text);
       }
       .sc-seg {
         display: inline-flex;
-        background: rgba(0,0,0,0.32);
-        border: 1px solid rgba(255,255,255,0.1);
+        background: var(--sc-surface);
+        border: 1px solid var(--sc-card-border);
         border-radius: 999px;
         padding: 3px;
         gap: 3px;
@@ -248,17 +334,17 @@
       .sc-seg-btn {
         border: none;
         border-radius: 999px;
-        padding: 5px 12px;
+        padding: 5px 11px;
         font-size: 12px;
         font-weight: 700;
         cursor: pointer;
         background: transparent;
-        color: var(--spice-subtext, #b3b3b3);
+        color: var(--sc-subtext);
         transition: background 0.15s ease, color 0.15s ease;
       }
       .sc-seg-btn.active {
-        background: #1ed760;
-        color: #000;
+        background: var(--sc-accent);
+        color: var(--sc-accent-fg);
       }
       .sc-seg-btn.active-danger {
         background: rgba(244,67,54,0.28);
@@ -270,7 +356,7 @@
         justify-content: space-between;
         gap: 12px;
         padding: 6px 0;
-        border-bottom: 1px solid rgba(255,255,255,0.06);
+        border-bottom: 1px solid var(--sc-card-border);
       }
       .sc-setting-row:last-child {
         border-bottom: none;
@@ -282,7 +368,7 @@
         height: 22px;
         border-radius: 999px;
         border: none;
-        background: rgba(255,255,255,0.18);
+        background: var(--sc-btn-sec-bg);
         cursor: pointer;
         transition: background 0.18s ease;
         flex-shrink: 0;
@@ -297,10 +383,13 @@
         height: 16px;
         border-radius: 50%;
         background: #fff;
-        transition: transform 0.18s ease;
+        transition: transform 0.18s ease, background 0.18s ease;
       }
       .sc-switch.on {
-        background: #1ed760;
+        background: var(--sc-accent);
+      }
+      :root[data-sc-theme="mono"] .sc-switch.on::after {
+        background: #0c0c0c;
       }
       .sc-switch.on::after {
         transform: translateX(18px);
@@ -313,8 +402,8 @@
         border-radius: 999px;
         font-size: 12px;
         font-weight: 600;
-        background: rgba(255,255,255,0.08);
-        color: #fff;
+        background: var(--sc-item-hover);
+        color: var(--sc-text);
       }
       .sc-tag button {
         background: none;
@@ -349,12 +438,12 @@
         transform: translateY(0);
       }
       .sc-dropzone {
-        border: 1.5px dashed rgba(255, 255, 255, 0.22);
+        border: 1.5px dashed var(--sc-card-border);
         border-radius: 10px;
         padding: 14px 12px;
         text-align: center;
         cursor: pointer;
-        background: rgba(255, 255, 255, 0.03);
+        background: var(--sc-item-bg);
         transition: border-color 0.15s ease, background 0.15s ease;
         display: flex;
         flex-direction: column;
@@ -363,8 +452,8 @@
       }
       .sc-dropzone:hover,
       .sc-dropzone.dragover {
-        border-color: #1ed760;
-        background: rgba(30, 215, 96, 0.08);
+        border-color: var(--sc-accent);
+        background: var(--sc-accent-soft);
       }
       .sc-results {
         max-height: 230px;
@@ -380,10 +469,10 @@
         gap: 10px;
         padding: 7px 10px;
         border-radius: 8px;
-        background: rgba(255,255,255,0.04);
+        background: var(--sc-item-bg);
       }
       .sc-result-item:hover {
-        background: rgba(255,255,255,0.09);
+        background: var(--sc-item-hover);
       }
       .sc-result-meta {
         display: flex;
@@ -397,7 +486,7 @@
         height: 36px;
         border-radius: 4px;
         object-fit: cover;
-        background: rgba(255,255,255,0.08);
+        background: var(--sc-item-hover);
         flex-shrink: 0;
       }
       .sc-truncate {
@@ -407,9 +496,14 @@
       }
       .sc-sub {
         font-size: 12px;
-        color: var(--spice-subtext, #b3b3b3);
+        color: var(--sc-subtext);
       }
-      .sc-widget-active svg { color: #1ed760 !important; filter: drop-shadow(0 0 5px rgba(30,215,96,0.55)); }
+      .sc-slider {
+        flex: 1;
+        accent-color: var(--sc-accent);
+        cursor: pointer;
+      }
+      .sc-widget-active svg { color: var(--sc-accent) !important; filter: drop-shadow(0 0 5px var(--sc-accent-glow)); }
       .sc-widget-loading svg { color: #ffc107 !important; }
       .sc-widget-error svg { color: #ff6b6b !important; }
       .sc-widget-off svg { opacity: 0.45; }
@@ -848,6 +942,18 @@
   let enabled = localStorage.getItem(STORAGE_ENABLED_KEY) !== 'false';
   let autoMatch = localStorage.getItem(STORAGE_AUTO_KEY) !== 'false';
   let showBadge = localStorage.getItem(STORAGE_BADGE_KEY) === 'true';
+  let uiTheme = (() => {
+    const v = localStorage.getItem(STORAGE_THEME_KEY);
+    return v && UI_THEMES[v] ? v : 'auto';
+  })();
+  function applyUiTheme(nextTheme) {
+    if (nextTheme && UI_THEMES[nextTheme]) {
+      uiTheme = nextTheme;
+      try { localStorage.setItem(STORAGE_THEME_KEY, uiTheme); } catch {}
+    }
+    document.documentElement.dataset.scTheme = uiTheme;
+  }
+  applyUiTheme(uiTheme);
   let normMode = (() => {
     const v = localStorage.getItem(STORAGE_NORM_MODE_KEY);
     return v && NORM_PRESETS[v] ? v : 'normal';
@@ -3170,7 +3276,7 @@
             max: '12',
             step: '0.5',
             value: String(gainTrimDb),
-            style: 'flex:1;accent-color:#1ed760;cursor:pointer;',
+            className: 'sc-slider',
           });
           trimSlider.addEventListener('input', () => {
             gainTrimDb = Number(trimSlider.value);
@@ -3252,8 +3358,33 @@
             'Удалить сохранённые в памяти Spotify скачанные аудиофайлы (твои ручные подмены не трогает).'
           );
 
+          const themeSeg = el(
+            'div',
+            { className: 'sc-seg' },
+            Object.entries(UI_THEMES).map(([key, cfg]) =>
+              withTip(
+                el('button', {
+                  className: `sc-seg-btn${uiTheme === key ? ' active' : ''}`,
+                  text: cfg.label,
+                  onClick: () => {
+                    applyUiTheme(key);
+                    renderSettingsModal();
+                  },
+                }),
+                cfg.tip
+              )
+            )
+          );
+
           contentBox.appendChild(
             el('div', { className: 'sc-card' }, [
+              withTip(
+                el('div', { className: 'sc-setting-row' }, [
+                  el('div', { style: 'font-weight:700;font-size:13px;', text: 'Тема оформления' }),
+                  themeSeg,
+                ]),
+                'Выбери тему окна SpotCensor. «Авто» подстраивается под твою тему Spotify / Spicetify.'
+              ),
               withTip(
                 el('div', { className: 'sc-setting-row' }, [
                   el('div', { style: 'font-weight:700;font-size:13px;', text: 'Автоподбор из базы' }),
@@ -3277,7 +3408,7 @@
                     renderSettingsModal();
                   }),
                 ]),
-                'Показывать зелёную метку UNCENSORED рядом с названием трека в нижней панели.'
+                'Показывать белую метку UNCENSORED рядом с названием трека.'
               ),
               el('div', { className: 'sc-row', style: 'justify-content:space-between;padding-top:4px;' }, [
                 el('span', { className: 'sc-sub', text: `В моей базе: ${localDb.length} треков` }),

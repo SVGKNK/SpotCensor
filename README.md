@@ -1,6 +1,6 @@
 # SpotCensor
 
-[![Version](https://img.shields.io/badge/version-2.5.0-1ed760?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-2.6.0-1ed760?style=flat-square)](#)
 [![Spicetify](https://img.shields.io/badge/Spicetify-Extension-1ed760?style=flat-square)](https://github.com/spicetify/cli)
 [![Platform](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-Desktop-2196F3?style=flat-square)](#)
 [![License](https://img.shields.io/badge/license-MIT-8A2BE2?style=flat-square)](LICENSE)
