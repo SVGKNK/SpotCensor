@@ -120,17 +120,17 @@
       :root[data-sc-theme="glass"] {
         --sc-accent: var(--spice-button, var(--essential-bright-accent, #1ed760));
         --sc-accent-fg: #000000;
-        --sc-accent-soft: color-mix(in srgb, var(--sc-accent) 20%, transparent);
+        --sc-accent-soft: color-mix(in srgb, var(--sc-accent) 22%, transparent);
         --sc-accent-glow: color-mix(in srgb, var(--sc-accent) 60%, transparent);
         --sc-text: #ffffff;
-        --sc-subtext: rgba(255, 255, 255, 0.72);
-        --sc-card-bg: rgba(255, 255, 255, 0.07);
-        --sc-card-border: rgba(255, 255, 255, 0.16);
-        --sc-surface: rgba(0, 0, 0, 0.25);
-        --sc-item-bg: rgba(255, 255, 255, 0.06);
-        --sc-item-hover: rgba(255, 255, 255, 0.13);
-        --sc-btn-sec-bg: rgba(255, 255, 255, 0.14);
-        --sc-blur: blur(16px);
+        --sc-subtext: rgba(255, 255, 255, 0.78);
+        --sc-card-bg: rgba(255, 255, 255, 0.10);
+        --sc-card-border: rgba(255, 255, 255, 0.20);
+        --sc-surface: rgba(255, 255, 255, 0.08);
+        --sc-item-bg: rgba(255, 255, 255, 0.08);
+        --sc-item-hover: rgba(255, 255, 255, 0.16);
+        --sc-btn-sec-bg: rgba(255, 255, 255, 0.16);
+        --sc-blur: none;
       }
       .sc-badge {
         display: inline-flex;
@@ -174,10 +174,14 @@
         flex-direction: column !important;
         overflow: hidden !important;
       }
+      :root[data-sc-theme="glass"] .GenericModal__overlay:has(.sc-modal) {
+        background: rgba(0, 0, 0, 0.34) !important;
+      }
       :root[data-sc-theme="glass"] .spicetify-popup-container:has(.sc-modal) {
-        background: color-mix(in srgb, var(--spice-main, #121212) 72%, transparent) !important;
-        backdrop-filter: blur(22px) saturate(140%) !important;
-        border: 1px solid rgba(255, 255, 255, 0.14) !important;
+        background: linear-gradient(145deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.06)) !important;
+        backdrop-filter: blur(28px) saturate(175%) brightness(1.12) !important;
+        border: 1px solid rgba(255, 255, 255, 0.24) !important;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.24) !important;
       }
       .spicetify-popup-header:has(+ .spicetify-popup-content .sc-modal) {
         padding: 20px 24px 10px 24px !important;
@@ -1013,10 +1017,12 @@
     return (0.299 * r + 0.587 * g + 0.114 * b) > 155;
   }
 
-  function applyAccentColor(nextColor) {
+  function applyAccentColor(nextColor, persist = true) {
     if (typeof nextColor === 'string') {
       accentColor = nextColor;
-      try { localStorage.setItem(STORAGE_ACCENT_KEY, accentColor); } catch {}
+      if (persist) {
+        try { localStorage.setItem(STORAGE_ACCENT_KEY, accentColor); } catch {}
+      }
     }
     const rootStyle = document.documentElement.style;
     if (!accentColor || accentColor === 'auto') {
@@ -3469,11 +3475,18 @@
             value: /^#[0-9a-f]{6}$/i.test(accentColor) ? accentColor : '#1ed760',
             style: 'position:absolute;opacity:0;width:0;height:0;pointer-events:none;',
           });
+          let colorRafId = 0;
+          let pendingColor = null;
           customColorInput.addEventListener('input', () => {
-            applyAccentColor(customColorInput.value);
+            pendingColor = customColorInput.value;
+            if (colorRafId) return;
+            colorRafId = requestAnimationFrame(() => {
+              colorRafId = 0;
+              if (pendingColor) applyAccentColor(pendingColor, false);
+            });
           });
           customColorInput.addEventListener('change', () => {
-            applyAccentColor(customColorInput.value);
+            applyAccentColor(customColorInput.value, true);
             renderSettingsModal();
           });
 
