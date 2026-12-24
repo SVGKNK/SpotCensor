@@ -1,0 +1,23 @@
+[
+  {
+    "name": "SpotCensor",
+    "description": "Spotify без цензуры — автономное расширение для возврата оригинальных версий треков (база FkCensorData 3400+ треков, локальная база MP3/FLAC, авто-громкость, Blacklist/Whitelist, темы).",
+    "preview": "images/main.png",
+    "main": "spotcensor.js",
+    "readme": "README.md",
+    "branch": "main",
+    "authors": [
+      {
+        "name": "SVGKNK",
+        "url": "https://github.com/SVGKNK"
+      }
+    ],
+    "tags": [
+      "uncensored",
+      "audio",
+      "player",
+      "russia",
+      "fkcensor"
+    ]
+  }
+]
