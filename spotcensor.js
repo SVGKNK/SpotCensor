@@ -154,36 +154,44 @@
         background: #ffffff;
         box-shadow: 0 0 5px rgba(255, 255, 255, 0.7);
       }
-      .main-trackCreditsModal-container:has(.sc-modal) {
-        height: min(680px, 82vh) !important;
-        max-height: 82vh !important;
+      .spicetify-popup-container:has(.sc-modal) {
+        height: min(680px, 84vh) !important;
+        max-height: 84vh !important;
         display: flex !important;
         flex-direction: column !important;
         overflow: hidden !important;
       }
-      :root[data-sc-theme="glass"] .main-trackCreditsModal-container:has(.sc-modal) {
+      :root[data-sc-theme="glass"] .spicetify-popup-container:has(.sc-modal) {
         background: color-mix(in srgb, var(--spice-main, #121212) 72%, transparent) !important;
         backdrop-filter: blur(22px) saturate(140%) !important;
         border: 1px solid rgba(255, 255, 255, 0.14) !important;
       }
-      .main-trackCreditsModal-header:has(+ .main-trackCreditsModal-mainSection .sc-modal) {
+      .spicetify-popup-header:has(+ .spicetify-popup-content .sc-modal) {
         padding: 20px 24px 10px 24px !important;
         align-items: center !important;
         flex-shrink: 0 !important;
       }
-      .main-trackCreditsModal-header:has(+ .main-trackCreditsModal-mainSection .sc-modal) h1 {
+      .spicetify-popup-header:has(+ .spicetify-popup-content .sc-modal) h1 {
         display: inline-flex !important;
         align-items: center !important;
         gap: 10px !important;
       }
-      .main-trackCreditsModal-mainSection:has(.sc-modal) {
+      .spicetify-popup-content:has(.sc-modal) {
         flex: 1 1 auto !important;
         min-height: 0 !important;
         display: flex !important;
         flex-direction: column !important;
         overflow: hidden !important;
-        padding: 0 24px 20px 24px !important;
+        padding: 0 24px 24px 24px !important;
         box-sizing: border-box !important;
+      }
+      .spicetify-popup-content:has(.sc-modal) > main {
+        flex: 1 1 auto !important;
+        min-height: 0 !important;
+        height: 100% !important;
+        display: flex !important;
+        flex-direction: column !important;
+        overflow: hidden !important;
       }
       .sc-modal {
         font-family: var(--font-family, inherit);
@@ -211,15 +219,15 @@
         user-select: none;
       }
       .sc-card-fill {
-        flex: 1;
+        flex: 1 1 auto;
         min-height: 0;
         overflow: hidden;
       }
       .sc-results-fill {
-        flex: 1;
-        min-height: 120px;
+        flex: 1 1 auto;
+        min-height: 0;
         max-height: none !important;
-        overflow-y: auto;
+        overflow-y: auto !important;
         padding-right: 4px;
       }
       .sc-card {
@@ -3204,7 +3212,7 @@
       );
 
       const tabsBar = el('div', { className: 'sc-tabs' });
-      const contentBox = el('div', { style: 'display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;' });
+      const contentBox = el('div', { style: 'display:flex;flex-direction:column;gap:12px;flex:1 1 auto;min-height:0;overflow-y:auto;' });
 
       const tabDefs = [
         { id: 'main', label: 'Главная' },
