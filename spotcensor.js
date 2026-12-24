@@ -3,7 +3,7 @@
 // DESCRIPTION: Standalone uncensored audio replacement for Spotify Desktop (FkCensorData 3300+ tracks + local files). Zero server required!
 
 (function SpotCensorMain() {
-  const VERSION = '2.3.0';
+  const VERSION = '2.4.0';
   const FKCENSOR_LIST_URL = 'https://raw.githubusercontent.com/fcensor-data/FkCensorData/main/list_v2.json';
   const FKCENSOR_README_URL = 'https://raw.githubusercontent.com/fcensor-data/FkCensorData/main/README.md';
   const AAC_DECODER_URL = 'https://cdn.jsdelivr.net/npm/@wasm-audio-decoders/aac@0.0.1/dist/aac-decoder.min.js';
@@ -15,14 +15,15 @@
   const STORAGE_AUTO_KEY = 'spotcensor:autoMatch';
   const STORAGE_BADGE_KEY = 'spotcensor:showBadge';
   const STORAGE_OVERRIDES_KEY = 'spotcensor:overrides_v2';
+  const STORAGE_LISTS_KEY = 'spotcensor:lists_v1';
   const STORAGE_NORM_MODE_KEY = 'spotcensor:normMode';
   const STORAGE_GAIN_TRIM_KEY = 'spotcensor:gainTrimDb';
   const STORAGE_LUFS_CACHE_KEY = 'spotcensor:lufsCache_v1';
 
   const NORM_PRESETS = {
-    quiet: { label: 'Тихо (-23)', targetLufs: -23 },
-    normal: { label: 'Обычно (-14)', targetLufs: -14 },
-    loud: { label: 'Громко (-11)', targetLufs: -11 },
+    quiet: { label: 'Тише', targetLufs: -23 },
+    normal: { label: 'Норма', targetLufs: -14 },
+    loud: { label: 'Громче', targetLufs: -11 },
     off: { label: 'Выкл', targetLufs: null },
   };
 
@@ -172,10 +173,100 @@
         font-weight: 700;
         font-size: 13px;
         cursor: pointer;
+        transition: background 0.15s ease, color 0.15s ease;
       }
       .sc-tab.active {
         background: rgba(255,255,255,0.12);
         color: #fff;
+      }
+      .sc-seg {
+        display: inline-flex;
+        background: rgba(0,0,0,0.32);
+        border: 1px solid rgba(255,255,255,0.1);
+        border-radius: 999px;
+        padding: 3px;
+        gap: 3px;
+      }
+      .sc-seg-btn {
+        border: none;
+        border-radius: 999px;
+        padding: 5px 12px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        background: transparent;
+        color: var(--spice-subtext, #b3b3b3);
+        transition: background 0.15s ease, color 0.15s ease;
+      }
+      .sc-seg-btn.active {
+        background: #1ed760;
+        color: #000;
+      }
+      .sc-seg-btn.active-danger {
+        background: rgba(244,67,54,0.28);
+        color: #ff8080;
+      }
+      .sc-setting-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 6px 0;
+        border-bottom: 1px solid rgba(255,255,255,0.06);
+      }
+      .sc-setting-row:last-child {
+        border-bottom: none;
+        padding-bottom: 0;
+      }
+      .sc-switch {
+        position: relative;
+        width: 40px;
+        height: 22px;
+        border-radius: 999px;
+        border: none;
+        background: rgba(255,255,255,0.18);
+        cursor: pointer;
+        transition: background 0.18s ease;
+        flex-shrink: 0;
+        padding: 0;
+      }
+      .sc-switch::after {
+        content: '';
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #fff;
+        transition: transform 0.18s ease;
+      }
+      .sc-switch.on {
+        background: #1ed760;
+      }
+      .sc-switch.on::after {
+        transform: translateX(18px);
+      }
+      .sc-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        background: rgba(255,255,255,0.08);
+        color: #fff;
+      }
+      .sc-tag button {
+        background: none;
+        border: none;
+        color: #ff6b6b;
+        cursor: pointer;
+        font-weight: 700;
+        padding: 0 2px;
+        font-size: 13px;
+        line-height: 1;
       }
       .sc-results {
         max-height: 230px;
@@ -315,6 +406,56 @@
       console.error('[SpotCensor] Failed saving overrides:', e);
     }
   }
+
+  // ---------- Blacklist & Whitelist Store ----------
+  function loadLists() {
+    const def = {
+      mode: 'blacklist', // 'blacklist' | 'whitelist'
+      blacklist: { tracks: {}, artists: {} },
+      whitelist: { tracks: {}, artists: {} },
+    };
+    try {
+      const parsed = JSON.parse(localStorage.getItem(STORAGE_LISTS_KEY) || 'null');
+      if (parsed && typeof parsed === 'object') {
+        return {
+          mode: parsed.mode === 'whitelist' ? 'whitelist' : 'blacklist',
+          blacklist: {
+            tracks: parsed.blacklist?.tracks || {},
+            artists: parsed.blacklist?.artists || {},
+          },
+          whitelist: {
+            tracks: parsed.whitelist?.tracks || {},
+            artists: parsed.whitelist?.artists || {},
+          },
+        };
+      }
+    } catch {}
+    // Migrate legacy disabled overrides into blacklist.tracks on first run
+    let migrated = false;
+    for (const [uri, ov] of Object.entries(overrides)) {
+      if (ov && ov.mode === 'disabled') {
+        def.blacklist.tracks[uri] = { title: ov.title || uri, artists: ov.artist || '', addedAt: ov.updatedAt || Date.now() };
+        delete overrides[uri];
+        migrated = true;
+      }
+    }
+    if (migrated) saveOverrides();
+    return def;
+  }
+
+  let lists = loadLists();
+  function saveLists() {
+    try {
+      localStorage.setItem(STORAGE_LISTS_KEY, JSON.stringify(lists));
+    } catch (e) {
+      console.error('[SpotCensor] Failed saving lists:', e);
+    }
+  }
+
+  let lastNormPreset = (() => {
+    const v = localStorage.getItem(STORAGE_NORM_MODE_KEY);
+    return v && v !== 'off' && NORM_PRESETS[v] ? v : 'normal';
+  })();
 
   let enabled = localStorage.getItem(STORAGE_ENABLED_KEY) !== 'false';
   let autoMatch = localStorage.getItem(STORAGE_AUTO_KEY) !== 'false';
@@ -670,47 +811,137 @@
     return results;
   }
 
+  // ---------- Blacklist / Whitelist Helpers ----------
+  function isTrackInList(listName, uri) {
+    return !!(uri && lists[listName]?.tracks?.[uri]);
+  }
+
+  function findMatchedArtistKey(listName, artistsRaw) {
+    const artistMap = lists[listName]?.artists || {};
+    for (const a of splitArtists(artistsRaw)) {
+      const k = normalizeArtist(a);
+      if (k && artistMap[k]) return k;
+    }
+    return null;
+  }
+
+  function toggleTrackInList(listName, trackInfo) {
+    if (!trackInfo?.uri) return false;
+    const bucket = lists[listName].tracks;
+    if (bucket[trackInfo.uri]) {
+      delete bucket[trackInfo.uri];
+      saveLists();
+      return false;
+    }
+    bucket[trackInfo.uri] = {
+      title: trackInfo.title || trackInfo.uri,
+      artists: trackInfo.artists || '',
+      addedAt: Date.now(),
+    };
+    saveLists();
+    return true;
+  }
+
+  function toggleArtistInList(listName, artistName) {
+    const clean = String(artistName || '').trim();
+    const key = normalizeArtist(clean);
+    if (!key) return false;
+    const bucket = lists[listName].artists;
+    if (bucket[key]) {
+      delete bucket[key];
+      saveLists();
+      return false;
+    }
+    bucket[key] = { name: clean, addedAt: Date.now() };
+    saveLists();
+    return true;
+  }
+
+  function getListFilterState({ uri, artists }) {
+    const inBlackTrack = isTrackInList('blacklist', uri);
+    const inBlackArtist = findMatchedArtistKey('blacklist', artists);
+    const inWhiteTrack = isTrackInList('whitelist', uri);
+    const inWhiteArtist = findMatchedArtistKey('whitelist', artists);
+    return {
+      mode: lists.mode,
+      inBlacklist: inBlackTrack || !!inBlackArtist,
+      inBlackTrack,
+      inBlackArtist,
+      inWhitelist: inWhiteTrack || !!inWhiteArtist,
+      inWhiteTrack,
+      inWhiteArtist,
+    };
+  }
+
   function resolveForSpotifyTrack({ uri, title, artists, durationMs }) {
     const custom = uri ? overrides[uri] : null;
+    const lf = getListFilterState({ uri, artists });
+
     if (custom && custom.mode === 'disabled') {
-      return { matched: false, disabledByUser: true, override: custom };
+      return { matched: false, disabledByUser: true, blockedBy: 'blacklist', listState: lf, override: custom };
     }
-    if (custom) {
-      if (custom.mode === 'local' && custom.audioKey) {
+
+    // Blacklist mode: block any track/artist in blacklist
+    if (lists.mode === 'blacklist' && lf.inBlacklist) {
+      return {
+        matched: false,
+        disabledByUser: true,
+        blockedBy: 'blacklist',
+        blockedReason: lf.inBlackTrack ? 'Трек в чёрном списке' : `Артист в чёрном списке`,
+        listState: lf,
+        override: custom,
+      };
+    }
+
+    // Manual local uploaded file always plays (unless blocked by blacklist above)
+    if (custom && custom.mode === 'local' && custom.audioKey) {
+      return {
+        matched: true,
+        source: 'custom',
+        mode: 'local',
+        audioKey: custom.audioKey,
+        title: custom.title || title,
+        artists: custom.artist ? [custom.artist] : splitArtists(artists),
+        offsetMs: Number(custom.offsetMs || 0),
+        listState: lf,
+        override: custom,
+      };
+    }
+
+    // Whitelist mode: only replace tracks/artists explicitly present in whitelist
+    if (lists.mode === 'whitelist' && !lf.inWhitelist) {
+      return {
+        matched: false,
+        blockedBy: 'whitelist',
+        blockedReason: 'Не в белом списке',
+        listState: lf,
+        override: custom,
+      };
+    }
+
+    if (custom && custom.mode === 'fk' && custom.ymTrackId) {
+      const fk = dbState.tracksById.get(String(custom.ymTrackId));
+      if (fk) {
         return {
           matched: true,
           source: 'custom',
-          mode: 'local',
-          audioKey: custom.audioKey,
-          title: custom.title || title,
-          artists: custom.artist ? [custom.artist] : splitArtists(artists),
+          mode: 'fk',
+          ymTrackId: fk.id,
+          remoteAudioUrl: fk.audioUrl,
+          title: custom.title || fk.title,
+          artists: fk.artists,
+          coverUrl: fk.coverUrl,
+          durationMs: fk.durationMs,
           offsetMs: Number(custom.offsetMs || 0),
+          listState: lf,
           override: custom,
         };
       }
-      if (custom.mode === 'fk' && custom.ymTrackId) {
-        const fk = dbState.tracksById.get(String(custom.ymTrackId));
-        if (fk) {
-          return {
-            matched: true,
-            source: 'custom',
-            mode: 'fk',
-            ymTrackId: fk.id,
-            remoteAudioUrl: fk.audioUrl,
-            title: custom.title || fk.title,
-            artists: fk.artists,
-            coverUrl: fk.coverUrl,
-            durationMs: fk.durationMs,
-            offsetMs: Number(custom.offsetMs || 0),
-            override: custom,
-          };
-        }
-      }
     }
 
-    if (!autoMatch) return { matched: false, autoMatchDisabled: true };
+    if (!autoMatch) return { matched: false, autoMatchDisabled: true, listState: lf };
     const auto = autoMatchTrack({ title, artists, durationMs });
-    if (!auto) return { matched: false };
+    if (!auto) return { matched: false, listState: lf };
 
     const t = auto.track;
     return {
@@ -725,6 +956,7 @@
       coverUrl: t.coverUrl,
       durationMs: t.durationMs,
       offsetMs: Number(custom?.offsetMs || 0),
+      listState: lf,
     };
   }
 
@@ -1921,6 +2153,57 @@
     ICON_SVG
   ).register();
 
+  new Spicetify.ContextMenu.Item(
+    'SpotCensor: В чёрный список',
+    async uris => {
+      const uri = uris[0];
+      if (!uri) return;
+      const info = await fetchTrackInfoByUri(uri);
+      const added = toggleTrackInList('blacklist', info);
+      Spicetify.showNotification(added ? `Добавлено в ЧС: ${info.title}` : `Убрано из ЧС: ${info.title}`);
+      evaluateCurrentTrack(true);
+    },
+    uris => uris.length === 1 && uris[0]?.startsWith('spotify:track:') && lists.mode === 'blacklist',
+    ICON_SVG
+  ).register();
+
+  new Spicetify.ContextMenu.Item(
+    'SpotCensor: В белый список',
+    async uris => {
+      const uri = uris[0];
+      if (!uri) return;
+      const info = await fetchTrackInfoByUri(uri);
+      const added = toggleTrackInList('whitelist', info);
+      Spicetify.showNotification(added ? `Добавлено в БС: ${info.title}` : `Убрано из БС: ${info.title}`);
+      evaluateCurrentTrack(true);
+    },
+    uris => uris.length === 1 && uris[0]?.startsWith('spotify:track:') && lists.mode === 'whitelist',
+    ICON_SVG
+  ).register();
+
+  new Spicetify.ContextMenu.Item(
+    'SpotCensor: Артиста в ЧС / БС',
+    async uris => {
+      const uri = uris[0];
+      if (!uri) return;
+      const id = uri.split(':').pop();
+      try {
+        const data = await Spicetify.CosmosAsync.get(`https://api.spotify.com/v1/artists/${id}`);
+        const name = data?.name;
+        if (!name) return;
+        const targetList = lists.mode === 'whitelist' ? 'whitelist' : 'blacklist';
+        const added = toggleArtistInList(targetList, name);
+        const lbl = targetList === 'whitelist' ? 'БС' : 'ЧС';
+        Spicetify.showNotification(added ? `Артист «${name}» добавлен в ${lbl}` : `Артист «${name}» убран из ${lbl}`);
+        evaluateCurrentTrack(true);
+      } catch {
+        Spicetify.showNotification('Не удалось получить имя артиста', true);
+      }
+    },
+    uris => uris.length === 1 && uris[0]?.startsWith('spotify:artist:'),
+    ICON_SVG
+  ).register();
+
   // ---------- UI Helpers & Modals ----------
   function el(tag, attrs = {}, children = []) {
     const node = document.createElement(tag);
@@ -1962,9 +2245,13 @@
     });
 
     const match = resolveForSpotifyTrack(trackInfo);
+    const lf = match.listState || getListFilterState(trackInfo);
+    const primaryArtist = splitArtists(trackInfo.artists)[0] || '';
 
-    const statusPill = match.disabledByUser
-      ? el('span', { className: 'sc-pill gray', text: 'Подмена отключена для этого трека' })
+    const statusPill = match.blockedBy === 'blacklist'
+      ? el('span', { className: 'sc-pill red', text: match.blockedReason || 'В чёрном списке' })
+      : match.blockedBy === 'whitelist'
+      ? el('span', { className: 'sc-pill gray', text: 'Не в белом списке' })
       : match.matched
       ? el('span', {
           className: 'sc-pill green',
@@ -1990,29 +2277,14 @@
     if (match.matched) {
       actionsRow.appendChild(
         el('button', {
-          className: 'sc-btn sc-btn-primary',
-          text: standaloneMode ? '⏹ Стоп (SpotCensor)' : '▶ Играть через SpotCensor',
-          onClick: () => {
-            if (standaloneMode) {
-              deactivateReplacement(false);
-              openTrackModal(trackInfo);
-            } else {
-              playStandalone(match, trackInfo);
-            }
-          },
-        })
-      );
-
-      actionsRow.appendChild(
-        el('button', {
           className: 'sc-btn sc-btn-secondary',
-          text: '💾 Скачать MP3 (для телефона)',
+          text: '💾 Скачать MP3',
           onClick: async e => {
             const btn = e.currentTarget;
             btn.disabled = true;
             btn.textContent = 'Загрузка...';
             try {
-              const { buffer, mime } = await loadMatchAudioBuffer(match);
+              const { buffer, mime } = await loadMatchAudioBuffer(match, { rawOnly: true });
               const safe = s => String(s || '').replace(/[<>:"/\\|?*]/g, '_').trim();
               const fname = `${safe(trackInfo.artists || 'Track')} - ${safe(trackInfo.title || 'Audio')} [Uncensored].mp3`;
               downloadBufferAsFile(buffer, mime, fname);
@@ -2021,22 +2293,51 @@
               Spicetify.showNotification(`Ошибка: ${err.message}`, true);
             } finally {
               btn.disabled = false;
-              btn.textContent = '💾 Скачать MP3 (для телефона)';
+              btn.textContent = '💾 Скачать MP3';
             }
           },
         })
       );
     }
 
-    if (!match.disabledByUser) {
+    // Blacklist & Whitelist quick buttons for track & primary artist
+    actionsRow.appendChild(
+      el('button', {
+        className: lf.inBlackTrack ? 'sc-btn sc-btn-danger' : 'sc-btn sc-btn-secondary',
+        text: lf.inBlackTrack ? '✕ Убрать трек из ЧС' : '⛔ Трек в ЧС',
+        onClick: () => {
+          const added = toggleTrackInList('blacklist', trackInfo);
+          Spicetify.showNotification(added ? 'Трек добавлен в чёрный список' : 'Трек убран из чёрного списка');
+          evaluateCurrentTrack(true);
+          openTrackModal(trackInfo);
+        },
+      })
+    );
+
+    actionsRow.appendChild(
+      el('button', {
+        className: lf.inWhiteTrack ? 'sc-btn sc-btn-primary' : 'sc-btn sc-btn-secondary',
+        text: lf.inWhiteTrack ? '✓ Трек в БС' : '★ Трек в БС',
+        onClick: () => {
+          const added = toggleTrackInList('whitelist', trackInfo);
+          Spicetify.showNotification(added ? 'Трек добавлен в белый список' : 'Трек убран из белого списка');
+          evaluateCurrentTrack(true);
+          openTrackModal(trackInfo);
+        },
+      })
+    );
+
+    if (primaryArtist) {
+      const targetList = lists.mode === 'whitelist' ? 'whitelist' : 'blacklist';
+      const inList = targetList === 'whitelist' ? !!lf.inWhiteArtist : !!lf.inBlackArtist;
+      const lbl = targetList === 'whitelist' ? 'БС' : 'ЧС';
       actionsRow.appendChild(
         el('button', {
-          className: 'sc-btn sc-btn-secondary',
-          text: 'Не подменять этот трек',
+          className: inList ? (targetList === 'whitelist' ? 'sc-btn sc-btn-primary' : 'sc-btn sc-btn-danger') : 'sc-btn sc-btn-secondary',
+          text: inList ? `✕ ${primaryArtist} (из ${lbl})` : `+ ${primaryArtist} в ${lbl}`,
           onClick: () => {
-            overrides[trackInfo.uri] = { ...(overrides[trackInfo.uri] || {}), mode: 'disabled', updatedAt: Date.now() };
-            saveOverrides();
-            Spicetify.showNotification('Подмена для трека отключена');
+            const added = toggleArtistInList(targetList, primaryArtist);
+            Spicetify.showNotification(added ? `Артист «${primaryArtist}» добавлен в ${lbl}` : `Артист «${primaryArtist}» убран из ${lbl}`);
             evaluateCurrentTrack(true);
             openTrackModal(trackInfo);
           },
@@ -2044,11 +2345,11 @@
       );
     }
 
-    if (match.override || match.disabledByUser) {
+    if (match.override) {
       actionsRow.appendChild(
         el('button', {
           className: 'sc-btn sc-btn-danger',
-          text: 'Сбросить настройки трека',
+          text: 'Сбросить ручную подмену',
           onClick: async () => {
             const prev = overrides[trackInfo.uri];
             if (prev?.audioKey) await idbDelete('customAudio', prev.audioKey).catch(() => {});
@@ -2228,195 +2529,472 @@
     renderSearchTab();
   }
 
-  async function openSettingsModal() {
+  let activeSettingsTab = 'main'; // 'main' | 'lists' | 'db'
+
+  async function openSettingsModal(initialTab) {
+    if (initialTab) activeSettingsTab = initialTab;
     const root = el('div', { className: 'sc-modal' });
     Spicetify.PopupModal.display({
-      title: `SpotCensor v${VERSION} — Панель управления`,
+      title: `SpotCensor v${VERSION}`,
       content: root,
       isLarge: true,
     });
 
     const cachedKeys = await idbKeys('audioCache').catch(() => []);
+    const blackTotal = Object.keys(lists.blacklist.tracks).length + Object.keys(lists.blacklist.artists).length;
+    const whiteTotal = Object.keys(lists.whitelist.tracks).length + Object.keys(lists.whitelist.artists).length;
 
-    const toggleBtn = el('button', {
-      className: enabled ? 'sc-btn sc-btn-primary' : 'sc-btn sc-btn-secondary',
-      text: enabled ? '● Подмена ВКЛ' : '○ Подмена ВЫКЛ',
-      onClick: () => {
-        enabled = !enabled;
-        localStorage.setItem(STORAGE_ENABLED_KEY, String(enabled));
-        if (!enabled) deactivateReplacement(true);
-        else evaluateCurrentTrack(true);
-        openSettingsModal();
-      },
-    });
-
-    const autoMatchBtn = el('button', {
-      className: autoMatch ? 'sc-btn sc-btn-primary' : 'sc-btn sc-btn-secondary',
-      text: autoMatch ? 'Автоподбор: ВКЛ' : 'Автоподбор: ВЫКЛ',
-      onClick: () => {
-        autoMatch = !autoMatch;
-        localStorage.setItem(STORAGE_AUTO_KEY, String(autoMatch));
-        evaluateCurrentTrack(true);
-        openSettingsModal();
-      },
-    });
-
-    const badgeBtn = el('button', {
-      className: showBadge ? 'sc-btn sc-btn-primary' : 'sc-btn sc-btn-secondary',
-      text: showBadge ? 'Бейдж UNCENSORED: ПОКАЗАН' : 'Бейдж UNCENSORED: СКРЫТ',
-      onClick: () => {
-        showBadge = !showBadge;
-        localStorage.setItem(STORAGE_BADGE_KEY, String(showBadge));
-        if (showBadge && active && currentMatch) applyNowPlayingBadge(currentMatch);
-        else removeNowPlayingBadge();
-        openSettingsModal();
-      },
-    });
-
-    const refreshBtn = el('button', {
-      className: 'sc-btn sc-btn-secondary',
-      text: dbState.loading ? 'Обновление...' : '↻ Обновить базу',
-      disabled: dbState.loading ? 'true' : null,
-      onClick: async () => {
-        refreshBtn.disabled = true;
-        refreshBtn.textContent = 'Обновление...';
-        await refreshDatabase(true);
-        if (!dbState.error) Spicetify.showNotification(`База обновлена: ${dbState.totalAudioCount} треков`);
-        else Spicetify.showNotification(`Ошибка обновления: ${dbState.error}`, true);
-        openSettingsModal();
-      },
-    });
-
-    const clearCacheBtn = el('button', {
-      className: 'sc-btn sc-btn-secondary',
-      text: `Очистить кэш (${cachedKeys.length})`,
-      onClick: async () => {
-        await idbClear('audioCache').catch(() => {});
-        Spicetify.showNotification('Кэш аудио очищен');
-        openSettingsModal();
-      },
-    });
-
-    const statusBadge = dbState.ready
-      ? el('span', { className: 'sc-pill green', text: `Автономный режим • ${dbState.totalAudioCount} треков` })
-      : dbState.loading
-      ? el('span', { className: 'sc-pill yellow', text: 'Загрузка базы FkCensorData...' })
-      : el('span', { className: 'sc-pill red', text: `Ошибка загрузки базы: ${dbState.error || 'нет сети / нужен VPN для GitHub'}` });
-
-    root.appendChild(
-      el('div', { className: 'sc-card' }, [
-        el('div', { className: 'sc-row' }, [statusBadge, toggleBtn]),
-        el('div', { className: 'sc-row', style: 'justify-content:flex-start;' }, [autoMatchBtn, badgeBtn, refreshBtn, clearCacheBtn]),
-        el('div', {
-          className: 'sc-sub',
-          text: `Проиндексировано: ${dbState.tracksList.length} • В кэше: ${cachedKeys.length} • Своих подмен: ${Object.keys(overrides).length}`,
-        }),
-      ])
-    );
-
-    // Loudness normalization card (matches Spotify's Quiet/Normal/Loud normalization + live trim!)
-    const presetBtns = Object.entries(NORM_PRESETS).map(([key, cfg]) =>
+    const makeSwitch = (isOn, onToggle) =>
       el('button', {
-        className: normMode === key ? 'sc-btn sc-btn-primary' : 'sc-btn sc-btn-secondary',
-        text: cfg.label,
-        onClick: () => {
-          normMode = key;
-          localStorage.setItem(STORAGE_NORM_MODE_KEY, normMode);
-          applyOutputVolume(0.03);
-          openSettingsModal();
-        },
-      })
-    );
+        className: `sc-switch${isOn ? ' on' : ''}`,
+        onClick: onToggle,
+      });
 
-    const trimLabel = el('span', {
-      style: 'font-weight:700;min-width:60px;text-align:right;font-size:13px;',
-      text: `${gainTrimDb >= 0 ? '+' : ''}${gainTrimDb.toFixed(1)} дБ`,
-    });
-    const trimSlider = el('input', {
-      type: 'range',
-      min: '-8',
-      max: '8',
-      step: '0.5',
-      value: String(gainTrimDb),
-      style: 'flex:1;accent-color:#1ed760;cursor:pointer;',
-    });
-    trimSlider.addEventListener('input', () => {
-      gainTrimDb = Number(trimSlider.value);
-      localStorage.setItem(STORAGE_GAIN_TRIM_KEY, String(gainTrimDb));
-      trimLabel.textContent = `${gainTrimDb >= 0 ? '+' : ''}${gainTrimDb.toFixed(1)} дБ`;
-      applyOutputVolume(0.02);
-    });
+    // Top Header: Status + Main Power Switch
+    const statusBadge = dbState.ready
+      ? el('span', { className: 'sc-pill green', text: `База • ${dbState.totalAudioCount} треков` })
+      : dbState.loading
+      ? el('span', { className: 'sc-pill yellow', text: 'Загрузка базы...' })
+      : el('span', { className: 'sc-pill red', text: `Ошибка базы: ${dbState.error || 'нет сети'}` });
 
-    const curPreset = NORM_PRESETS[normMode] || NORM_PRESETS.normal;
-    const liveLoudInfo =
-      (active || standaloneMode) && currentLoadedKey
-        ? `Текущий трек: ${currentTrackLufs.toFixed(1)} LUFS${curPreset.targetLufs !== null ? ` → авто ${(curPreset.targetLufs - currentTrackLufs >= 0 ? '+' : '') + (curPreset.targetLufs - currentTrackLufs).toFixed(1)} дБ` : ''}`
-        : 'Выбери уровень как в настройках Spotify (обычно «Обычно -14») — настройки самого Spotify трогать не нужно.';
+    const modeBadge = el('span', {
+      className: lists.mode === 'whitelist' ? 'sc-pill green' : 'sc-pill gray',
+      text: lists.mode === 'whitelist' ? `Белый список (${whiteTotal})` : `Чёрный список (${blackTotal})`,
+    });
 
     root.appendChild(
-      el('div', { className: 'sc-card' }, [
-        el('div', { className: 'sc-title-sm', text: 'Выравнивание громкости под Spotify' }),
-        el('div', { className: 'sc-row', style: 'justify-content:flex-start;' }, presetBtns),
-        el('div', { className: 'sc-row' }, [
-          el('span', { className: 'sc-sub', text: 'Подстройка:' }),
-          trimSlider,
-          trimLabel,
-          el('button', {
-            className: 'sc-btn sc-btn-secondary',
-            text: '0',
-            onClick: () => {
-              gainTrimDb = 0;
-              localStorage.setItem(STORAGE_GAIN_TRIM_KEY, '0');
-              trimSlider.value = '0';
-              trimLabel.textContent = '+0.0 дБ';
-              applyOutputVolume(0.02);
-            },
+      el('div', { className: 'sc-row' }, [
+        el('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [statusBadge, modeBadge]),
+        el('div', { style: 'display:flex;align-items:center;gap:8px;' }, [
+          el('span', { className: 'sc-sub', style: 'font-weight:700;', text: enabled ? 'Включён' : 'Выключен' }),
+          makeSwitch(enabled, () => {
+            enabled = !enabled;
+            localStorage.setItem(STORAGE_ENABLED_KEY, String(enabled));
+            if (!enabled) deactivateReplacement(true);
+            else evaluateCurrentTrack(true);
+            openSettingsModal();
           }),
         ]),
-        el('div', { className: 'sc-sub', text: liveLoudInfo }),
       ])
     );
 
-    // Quick DB search & test play
-    const quickCard = el('div', { className: 'sc-card' }, [
-      el('div', { className: 'sc-title-sm', text: 'Быстрый поиск по базе FkCensorData' }),
-    ]);
-    const qInput = el('input', { className: 'sc-input', placeholder: 'Напиши артиста или трек (например: ЛСП, GONE.Fludd, 104)...' });
-    const qList = el('div', { className: 'sc-results' });
+    // Clean 3-tab bar
+    const tabsBar = el('div', { className: 'sc-tabs' });
+    const contentBox = el('div', { style: 'display:flex;flex-direction:column;gap:12px;' });
 
-    const renderQuick = q => {
-      const items = searchDatabase(q, 25);
-      qList.innerHTML = '';
-      for (const item of items) {
-        qList.appendChild(
-          el('div', { className: 'sc-result-item' }, [
-            el('div', { className: 'sc-result-meta' }, [
-              item.coverUrl ? el('img', { className: 'sc-result-cover', src: item.coverUrl }) : el('div', { className: 'sc-result-cover' }),
-              el('div', { style: 'min-width:0;flex:1;' }, [
-                el('div', { className: 'sc-truncate', style: 'font-weight:600;font-size:13px;', text: item.title }),
-                el('div', { className: 'sc-truncate sc-sub', text: (item.artists || []).join(', ') }),
-              ]),
-            ]),
+    const tabDefs = [
+      { id: 'main', label: 'Главная' },
+      { id: 'lists', label: `Списки (ЧС ${blackTotal} / БС ${whiteTotal})` },
+      { id: 'db', label: `База (${dbState.tracksList.length})` },
+    ];
+    const tabBtns = {};
+
+    function renderActiveTab() {
+      for (const td of tabDefs) {
+        tabBtns[td.id].classList.toggle('active', activeSettingsTab === td.id);
+      }
+      contentBox.innerHTML = '';
+
+      if (activeSettingsTab === 'main') {
+        // Card 1: Simplified Volume Leveling (1 switch + 3 simple words + 1 slider)
+        const normOn = normMode !== 'off';
+        const levelSeg = el(
+          'div',
+          { className: 'sc-seg' },
+          ['quiet', 'normal', 'loud'].map(key =>
             el('button', {
-              className: 'sc-btn sc-btn-secondary',
-              text: '▶ Тест',
+              className: `sc-seg-btn${normMode === key ? ' active' : ''}`,
+              text: NORM_PRESETS[key].label,
               onClick: () => {
-                playStandalone(
-                  { mode: 'fk', ymTrackId: item.id, remoteAudioUrl: item.audioUrl, source: 'fkcensor' },
-                  { title: item.title, artists: (item.artists || []).join(', ') }
-                );
+                normMode = key;
+                lastNormPreset = key;
+                localStorage.setItem(STORAGE_NORM_MODE_KEY, normMode);
+                applyOutputVolume(0.03);
+                openSettingsModal();
               },
+            })
+          )
+        );
+
+        const trimLabel = el('span', {
+          style: 'font-weight:700;min-width:52px;text-align:right;font-size:13px;',
+          text: `${gainTrimDb > 0 ? '+' : ''}${gainTrimDb.toFixed(1)} дБ`,
+        });
+        const resetTrimBtn = el('button', {
+          className: 'sc-btn sc-btn-secondary',
+          style: `padding:4px 10px;font-size:12px;${gainTrimDb === 0 ? 'opacity:0.35;' : ''}`,
+          text: 'Сброс',
+          onClick: () => {
+            gainTrimDb = 0;
+            localStorage.setItem(STORAGE_GAIN_TRIM_KEY, '0');
+            trimSlider.value = '0';
+            trimLabel.textContent = '0.0 дБ';
+            resetTrimBtn.style.opacity = '0.35';
+            applyOutputVolume(0.02);
+          },
+        });
+        const trimSlider = el('input', {
+          type: 'range',
+          min: '-8',
+          max: '8',
+          step: '0.5',
+          value: String(gainTrimDb),
+          style: 'flex:1;accent-color:#1ed760;cursor:pointer;',
+        });
+        trimSlider.addEventListener('input', () => {
+          gainTrimDb = Number(trimSlider.value);
+          localStorage.setItem(STORAGE_GAIN_TRIM_KEY, String(gainTrimDb));
+          trimLabel.textContent = `${gainTrimDb > 0 ? '+' : ''}${gainTrimDb.toFixed(1)} дБ`;
+          resetTrimBtn.style.opacity = gainTrimDb === 0 ? '0.35' : '1';
+          applyOutputVolume(0.02);
+        });
+
+        const volChildren = [
+          el('div', { className: 'sc-setting-row' }, [
+            el('div', {}, [
+              el('div', { style: 'font-weight:700;font-size:13px;', text: 'Авто-громкость под Spotify' }),
+              el('div', { className: 'sc-sub', text: 'Выравнивает громкость подмен с обычными треками' }),
+            ]),
+            makeSwitch(normOn, () => {
+              normMode = normOn ? 'off' : (lastNormPreset || 'normal');
+              localStorage.setItem(STORAGE_NORM_MODE_KEY, normMode);
+              applyOutputVolume(0.03);
+              openSettingsModal();
             }),
+          ]),
+        ];
+
+        if (normOn) {
+          volChildren.push(
+            el('div', { className: 'sc-setting-row' }, [
+              el('span', { className: 'sc-sub', text: 'Уровень (как в Spotify):' }),
+              levelSeg,
+            ])
+          );
+        }
+
+        volChildren.push(
+          el('div', { className: 'sc-row', style: 'padding-top:4px;' }, [
+            el('span', { className: 'sc-sub', text: 'Подстройка:' }),
+            trimSlider,
+            trimLabel,
+            resetTrimBtn,
           ])
         );
-      }
-    };
 
-    qInput.addEventListener('input', () => renderQuick(qInput.value));
-    quickCard.appendChild(qInput);
-    quickCard.appendChild(qList);
-    root.appendChild(quickCard);
-    renderQuick('');
+        contentBox.appendChild(el('div', { className: 'sc-card' }, volChildren));
+
+        // Card 2: General toggles & maintenance
+        const refreshBtn = el('button', {
+          className: 'sc-btn sc-btn-secondary',
+          text: dbState.loading ? 'Обновление...' : '↻ Обновить базу',
+          disabled: dbState.loading ? 'true' : null,
+          onClick: async () => {
+            refreshBtn.disabled = true;
+            refreshBtn.textContent = 'Обновление...';
+            await refreshDatabase(true);
+            if (!dbState.error) Spicetify.showNotification(`База обновлена: ${dbState.totalAudioCount} треков`);
+            else Spicetify.showNotification(`Ошибка обновления: ${dbState.error}`, true);
+            openSettingsModal();
+          },
+        });
+
+        const clearCacheBtn = el('button', {
+          className: 'sc-btn sc-btn-secondary',
+          text: `Очистить кэш (${cachedKeys.length})`,
+          onClick: async () => {
+            await idbClear('audioCache').catch(() => {});
+            Spicetify.showNotification('Кэш аудио очищен');
+            openSettingsModal();
+          },
+        });
+
+        contentBox.appendChild(
+          el('div', { className: 'sc-card' }, [
+            el('div', { className: 'sc-setting-row' }, [
+              el('div', {}, [
+                el('div', { style: 'font-weight:700;font-size:13px;', text: 'Автоподбор из FkCensorData' }),
+                el('div', { className: 'sc-sub', text: 'Автоматически искать версии без цензуры' }),
+              ]),
+              makeSwitch(autoMatch, () => {
+                autoMatch = !autoMatch;
+                localStorage.setItem(STORAGE_AUTO_KEY, String(autoMatch));
+                evaluateCurrentTrack(true);
+                openSettingsModal();
+              }),
+            ]),
+            el('div', { className: 'sc-setting-row' }, [
+              el('div', {}, [
+                el('div', { style: 'font-weight:700;font-size:13px;', text: 'Бейдж UNCENSORED у названия' }),
+                el('div', { className: 'sc-sub', text: 'Показывать зелёную метку в нижней панели' }),
+              ]),
+              makeSwitch(showBadge, () => {
+                showBadge = !showBadge;
+                localStorage.setItem(STORAGE_BADGE_KEY, String(showBadge));
+                if (showBadge && active && currentMatch) applyNowPlayingBadge(currentMatch);
+                else removeNowPlayingBadge();
+                openSettingsModal();
+              }),
+            ]),
+            el('div', { className: 'sc-row', style: 'justify-content:space-between;padding-top:4px;' }, [
+              el('span', { className: 'sc-sub', text: `Своих подмен: ${Object.keys(overrides).length}` }),
+              el('div', { style: 'display:flex;gap:8px;' }, [refreshBtn, clearCacheBtn]),
+            ]),
+          ])
+        );
+      } else if (activeSettingsTab === 'lists') {
+        const curListKey = lists.mode === 'whitelist' ? 'whitelist' : 'blacklist';
+        const curList = lists[curListKey];
+        const isWhite = curListKey === 'whitelist';
+        const shortLbl = isWhite ? 'БС' : 'ЧС';
+
+        // Mode switcher card
+        const modeSeg = el('div', { className: 'sc-seg' }, [
+          el('button', {
+            className: `sc-seg-btn${!isWhite ? ' active-danger' : ''}`,
+            text: `⛔ Чёрный список (${blackTotal})`,
+            onClick: () => {
+              lists.mode = 'blacklist';
+              saveLists();
+              evaluateCurrentTrack(true);
+              openSettingsModal('lists');
+            },
+          }),
+          el('button', {
+            className: `sc-seg-btn${isWhite ? ' active' : ''}`,
+            text: `★ Белый список (${whiteTotal})`,
+            onClick: () => {
+              lists.mode = 'whitelist';
+              saveLists();
+              evaluateCurrentTrack(true);
+              openSettingsModal('lists');
+            },
+          }),
+        ]);
+
+        const modeDesc = isWhite
+          ? 'Подменяются ТОЛЬКО треки и артисты из белого списка (плюс твои загруженные локальные файлы).'
+          : 'Подменяются ВСЕ совпавшие треки, КРОМЕ треков и артистов из чёрного списка.';
+
+        // Quick-add controls
+        const quickAddRow = el('div', { className: 'sc-row', style: 'justify-content:flex-start;' });
+        if (currentTrack) {
+          const curInList = isTrackInList(curListKey, currentTrack.uri);
+          quickAddRow.appendChild(
+            el('button', {
+              className: 'sc-btn sc-btn-secondary',
+              text: curInList ? `✕ Убрать текущий трек из ${shortLbl}` : `+ Текущий трек в ${shortLbl}`,
+              onClick: () => {
+                toggleTrackInList(curListKey, currentTrack);
+                evaluateCurrentTrack(true);
+                openSettingsModal('lists');
+              },
+            })
+          );
+          const curArt = splitArtists(currentTrack.artists)[0];
+          if (curArt) {
+            const artInList = !!curList.artists[normalizeArtist(curArt)];
+            quickAddRow.appendChild(
+              el('button', {
+                className: 'sc-btn sc-btn-secondary',
+                text: artInList ? `✕ ${curArt} (из ${shortLbl})` : `+ Артиста «${curArt}» в ${shortLbl}`,
+                onClick: () => {
+                  toggleArtistInList(curListKey, curArt);
+                  evaluateCurrentTrack(true);
+                  openSettingsModal('lists');
+                },
+              })
+            );
+          }
+        }
+
+        const artistInput = el('input', {
+          className: 'sc-input',
+          style: 'flex:1;',
+          placeholder: `Добавить артиста в ${isWhite ? 'белый' : 'чёрный'} список (например: ЛСП)...`,
+        });
+        const addArtistAction = () => {
+          const val = artistInput.value.trim();
+          if (!val) return;
+          const k = normalizeArtist(val);
+          if (!curList.artists[k]) {
+            curList.artists[k] = { name: val, addedAt: Date.now() };
+            saveLists();
+            evaluateCurrentTrack(true);
+            Spicetify.showNotification(`Артист «${val}» добавлен в ${shortLbl}`);
+          }
+          openSettingsModal('lists');
+        };
+        artistInput.addEventListener('keydown', e => {
+          if (e.key === 'Enter') addArtistAction();
+        });
+
+        contentBox.appendChild(
+          el('div', { className: 'sc-card' }, [
+            el('div', { className: 'sc-row' }, [
+              el('div', { className: 'sc-title-sm', text: 'Режим фильтра подмен' }),
+              modeSeg,
+            ]),
+            el('div', { className: 'sc-sub', text: modeDesc }),
+            quickAddRow.childNodes.length ? quickAddRow : null,
+            el('div', { className: 'sc-row' }, [
+              artistInput,
+              el('button', { className: 'sc-btn sc-btn-primary', text: 'Добавить', onClick: addArtistAction }),
+            ]),
+          ])
+        );
+
+        // Artists & Tracks list card
+        const artistEntries = Object.entries(curList.artists);
+        const trackEntries = Object.entries(curList.tracks);
+        const listCard = el('div', { className: 'sc-card' });
+
+        const listHeader = el('div', { className: 'sc-row' }, [
+          el('div', {
+            className: 'sc-title-sm',
+            text: `${isWhite ? 'Белый' : 'Чёрный'} список: артистов ${artistEntries.length}, треков ${trackEntries.length}`,
+          }),
+        ]);
+        if (artistEntries.length || trackEntries.length) {
+          listHeader.appendChild(
+            el('button', {
+              className: 'sc-btn sc-btn-danger',
+              style: 'padding:4px 10px;font-size:12px;',
+              text: 'Очистить список',
+              onClick: () => {
+                lists[curListKey] = { tracks: {}, artists: {} };
+                saveLists();
+                evaluateCurrentTrack(true);
+                openSettingsModal('lists');
+              },
+            })
+          );
+        }
+        listCard.appendChild(listHeader);
+
+        if (!artistEntries.length && !trackEntries.length) {
+          listCard.appendChild(
+            el('div', {
+              className: 'sc-sub',
+              text: `Список пока пуст. Добавь артиста выше или нажми ПКМ по любому треку/артисту в Spotify.`,
+            })
+          );
+        } else {
+          if (artistEntries.length) {
+            const tagsWrap = el('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;' });
+            for (const [key, info] of artistEntries) {
+              tagsWrap.appendChild(
+                el('span', { className: 'sc-tag' }, [
+                  `🎤 ${info.name || key}`,
+                  el('button', {
+                    text: '✕',
+                    title: 'Удалить',
+                    onClick: () => {
+                      delete curList.artists[key];
+                      saveLists();
+                      evaluateCurrentTrack(true);
+                      openSettingsModal('lists');
+                    },
+                  }),
+                ])
+              );
+            }
+            listCard.appendChild(tagsWrap);
+          }
+
+          if (trackEntries.length) {
+            const tracksBox = el('div', { className: 'sc-results', style: 'max-height:190px;' });
+            for (const [uri, info] of trackEntries) {
+              tracksBox.appendChild(
+                el('div', { className: 'sc-result-item' }, [
+                  el('div', { style: 'min-width:0;flex:1;' }, [
+                    el('div', { className: 'sc-truncate', style: 'font-weight:600;font-size:13px;', text: info.title || uri }),
+                    info.artists ? el('div', { className: 'sc-truncate sc-sub', text: info.artists }) : null,
+                  ]),
+                  el('button', {
+                    className: 'sc-btn sc-btn-danger',
+                    style: 'padding:4px 10px;font-size:12px;',
+                    text: '✕',
+                    onClick: () => {
+                      delete curList.tracks[uri];
+                      saveLists();
+                      evaluateCurrentTrack(true);
+                      openSettingsModal('lists');
+                    },
+                  }),
+                ])
+              );
+            }
+            listCard.appendChild(tracksBox);
+          }
+        }
+        contentBox.appendChild(listCard);
+      } else if (activeSettingsTab === 'db') {
+        const quickCard = el('div', { className: 'sc-card' }, [
+          el('div', { className: 'sc-title-sm', text: 'Поиск по базе FkCensorData' }),
+        ]);
+        const qInput = el('input', {
+          className: 'sc-input',
+          placeholder: 'Напиши артиста или трек (например: ЛСП, GONE.Fludd, 104)...',
+        });
+        const qList = el('div', { className: 'sc-results', style: 'max-height:320px;' });
+
+        const renderQuick = q => {
+          const items = searchDatabase(q, 30);
+          qList.innerHTML = '';
+          if (!items.length) {
+            qList.appendChild(el('div', { className: 'sc-sub', text: 'Ничего не найдено.' }));
+            return;
+          }
+          for (const item of items) {
+            qList.appendChild(
+              el('div', { className: 'sc-result-item' }, [
+                el('div', { className: 'sc-result-meta' }, [
+                  item.coverUrl ? el('img', { className: 'sc-result-cover', src: item.coverUrl }) : el('div', { className: 'sc-result-cover' }),
+                  el('div', { style: 'min-width:0;flex:1;' }, [
+                    el('div', { className: 'sc-truncate', style: 'font-weight:600;font-size:13px;', text: item.title }),
+                    el('div', { className: 'sc-truncate sc-sub', text: (item.artists || []).join(', ') }),
+                  ]),
+                ]),
+                el('button', {
+                  className: 'sc-btn sc-btn-secondary',
+                  text: '▶ Тест',
+                  onClick: () => {
+                    playStandalone(
+                      { mode: 'fk', ymTrackId: item.id, remoteAudioUrl: item.audioUrl, source: 'fkcensor' },
+                      { title: item.title, artists: (item.artists || []).join(', ') }
+                    );
+                  },
+                }),
+              ])
+            );
+          }
+        };
+
+        qInput.addEventListener('input', () => renderQuick(qInput.value));
+        quickCard.appendChild(qInput);
+        quickCard.appendChild(qList);
+        contentBox.appendChild(quickCard);
+        renderQuick('');
+      }
+    }
+
+    for (const td of tabDefs) {
+      const btn = el('button', {
+        className: `sc-tab${activeSettingsTab === td.id ? ' active' : ''}`,
+        text: td.label,
+        onClick: () => {
+          activeSettingsTab = td.id;
+          renderActiveTab();
+        },
+      });
+      tabBtns[td.id] = btn;
+      tabsBar.appendChild(btn);
+    }
+
+    root.appendChild(tabsBar);
+    root.appendChild(contentBox);
+    renderActiveTab();
   }
 
   // ---------- Event Hooks ----------
