@@ -3,7 +3,7 @@
 // DESCRIPTION: Standalone uncensored audio replacement for Spotify Desktop (FkCensorData 3300+ tracks + local files). Zero server required!
 
 (function SpotCensorMain() {
-  const VERSION = '2.4.1';
+  const VERSION = '2.5.0';
   const FKCENSOR_LIST_URL = 'https://raw.githubusercontent.com/fcensor-data/FkCensorData/main/list_v2.json';
   const FKCENSOR_README_URL = 'https://raw.githubusercontent.com/fcensor-data/FkCensorData/main/README.md';
   const AAC_DECODER_URL = 'https://cdn.jsdelivr.net/npm/@wasm-audio-decoders/aac@0.0.1/dist/aac-decoder.min.js';
@@ -16,6 +16,7 @@
   const STORAGE_BADGE_KEY = 'spotcensor:showBadge';
   const STORAGE_OVERRIDES_KEY = 'spotcensor:overrides_v2';
   const STORAGE_LISTS_KEY = 'spotcensor:lists_v1';
+  const STORAGE_LOCAL_DB_KEY = 'spotcensor:localDb_v1';
   const STORAGE_NORM_MODE_KEY = 'spotcensor:normMode';
   const STORAGE_GAIN_TRIM_KEY = 'spotcensor:gainTrimDb';
   const STORAGE_LUFS_CACHE_KEY = 'spotcensor:lufsCache_v1';
@@ -290,6 +291,24 @@
         opacity: 1;
         transform: translateY(0);
       }
+      .sc-dropzone {
+        border: 1.5px dashed rgba(255, 255, 255, 0.22);
+        border-radius: 10px;
+        padding: 14px 12px;
+        text-align: center;
+        cursor: pointer;
+        background: rgba(255, 255, 255, 0.03);
+        transition: border-color 0.15s ease, background 0.15s ease;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+      }
+      .sc-dropzone:hover,
+      .sc-dropzone.dragover {
+        border-color: #1ed760;
+        background: rgba(30, 215, 96, 0.08);
+      }
       .sc-results {
         max-height: 230px;
         overflow-y: auto;
@@ -472,6 +491,296 @@
     } catch (e) {
       console.error('[SpotCensor] Failed saving lists:', e);
     }
+  }
+
+  // ---------- Local Database (User's own uncensored catalog) ----------
+  function loadLocalDb() {
+    let arr = [];
+    try {
+      const parsed = JSON.parse(localStorage.getItem(STORAGE_LOCAL_DB_KEY) || '[]');
+      if (Array.isArray(parsed)) arr = parsed;
+    } catch {}
+    // Migrate legacy overrides with mode === 'local' into localDb seamlessly
+    let migrated = false;
+    for (const [uri, ov] of Object.entries(overrides)) {
+      if (ov && ov.mode === 'local' && ov.audioKey) {
+        if (!arr.some(x => x.audioKey === ov.audioKey)) {
+          arr.unshift({
+            id: `ldb_${ov.updatedAt || Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            audioKey: ov.audioKey,
+            title: ov.title || ov.filename || uri,
+            artists: splitArtists(ov.artist || ''),
+            filename: ov.filename || 'audio.mp3',
+            size: Number(ov.size || 0),
+            mime: ov.mime || 'audio/mpeg',
+            offsetMs: Number(ov.offsetMs || 0),
+            uri,
+            addedAt: ov.updatedAt || Date.now(),
+          });
+          migrated = true;
+        }
+      }
+    }
+    if (migrated) {
+      try { localStorage.setItem(STORAGE_LOCAL_DB_KEY, JSON.stringify(arr)); } catch {}
+    }
+    return arr;
+  }
+
+  let localDb = loadLocalDb();
+  function saveLocalDb() {
+    try {
+      localStorage.setItem(STORAGE_LOCAL_DB_KEY, JSON.stringify(localDb));
+    } catch (e) {
+      console.error('[SpotCensor] Failed saving localDb:', e);
+    }
+  }
+
+  function readId3v2Tags(buffer) {
+    try {
+      const b = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 262144));
+      if (b.length < 10 || b[0] !== 0x49 || b[1] !== 0x44 || b[2] !== 0x33) return {};
+      const ver = b[3];
+      const tagSize = ((b[6] & 0x7f) << 21) | ((b[7] & 0x7f) << 14) | ((b[8] & 0x7f) << 7) | (b[9] & 0x7f);
+      const end = Math.min(b.length, 10 + tagSize);
+      let pos = 10;
+      const out = {};
+      const decodeTxt = (enc, raw) => {
+        try {
+          if (enc === 1 || enc === 2) {
+            const isLE = raw.length >= 2 && raw[0] === 0xff && raw[1] === 0xfe;
+            const isBE = raw.length >= 2 && raw[0] === 0xfe && raw[1] === 0xff;
+            const slice = (isLE || isBE) ? raw.subarray(2) : raw;
+            return new TextDecoder(isLE ? 'utf-16le' : 'utf-16be').decode(slice).replace(/\0+$/g, '').trim();
+          }
+          if (enc === 3) return new TextDecoder('utf-8').decode(raw).replace(/\0+$/g, '').trim();
+          // enc === 0: try utf-8 first, fallback to windows-1251 (common in RU mp3s)
+          const utf = new TextDecoder('utf-8', { fatal: false }).decode(raw).replace(/\0+$/g, '').trim();
+          if (utf.includes('\uFFFD')) {
+            try { return new TextDecoder('windows-1251').decode(raw).replace(/\0+$/g, '').trim(); } catch {}
+          }
+          return utf;
+        } catch {
+          return '';
+        }
+      };
+      while (pos + 10 <= end) {
+        const fid = String.fromCharCode(b[pos], b[pos + 1], b[pos + 2], b[pos + 3]);
+        if (!/^[A-Z0-9]{4}$/.test(fid)) break;
+        const fsz = ver === 4
+          ? ((b[pos + 4] & 0x7f) << 21) | ((b[pos + 5] & 0x7f) << 14) | ((b[pos + 6] & 0x7f) << 7) | (b[pos + 7] & 0x7f)
+          : (b[pos + 4] * 16777216) + ((b[pos + 5] << 16) | (b[pos + 6] << 8) | b[pos + 7]);
+        pos += 10;
+        if (fsz <= 0 || pos + fsz > end) break;
+        if (fid === 'TIT2' || fid === 'TPE1' || fid === 'TPE2') {
+          const val = decodeTxt(b[pos], b.subarray(pos + 1, pos + fsz));
+          if (val) out[fid] = val;
+        }
+        pos += fsz;
+      }
+      return {
+        title: out.TIT2 || '',
+        artists: out.TPE1 ? splitArtists(out.TPE1.replace(/\//g, ',')) : (out.TPE2 ? splitArtists(out.TPE2) : []),
+      };
+    } catch {
+      return {};
+    }
+  }
+
+  function parseFilenameMeta(filename) {
+    let base = String(filename || '')
+      .replace(/\.[^.]+$/, '')
+      .replace(/\s*[\[\(]\s*(?:uncensored|explicit|clean|bez\s*cenz|без\s*цензуры|original)[^\]\)]*[\]\)]/gi, '')
+      .replace(/_/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const m = base.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+    if (m) {
+      return { artists: splitArtists(m[1]), title: m[2].trim() };
+    }
+    return { artists: [], title: base || 'Track' };
+  }
+
+  async function addFilesToLocalDb(fileList, bindTrackInfo = null) {
+    const files = Array.from(fileList || []).filter(f => f && f.size > 0);
+    if (!files.length) return 0;
+    let added = 0;
+
+    for (const file of files) {
+      const buffer = await file.arrayBuffer();
+      const mime = sniffAudioMime(buffer, file.name);
+      const id3 = readId3v2Tags(buffer);
+      const parsed = parseFilenameMeta(file.name);
+
+      const title = bindTrackInfo?.title || id3.title || parsed.title;
+      const artists = bindTrackInfo?.artists
+        ? splitArtists(bindTrackInfo.artists)
+        : (id3.artists?.length ? id3.artists : parsed.artists);
+
+      const id = `ldb_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const audioKey = `localdb_${id}`;
+      await idbPut('customAudio', audioKey, { buffer, mime, filename: file.name, savedAt: Date.now() });
+
+      // If binding to a specific Spotify URI, remove previous localDb entry bound to that same URI
+      if (bindTrackInfo?.uri) {
+        const prevIdx = localDb.findIndex(x => x.uri === bindTrackInfo.uri);
+        if (prevIdx !== -1) {
+          const old = localDb[prevIdx];
+          if (old.audioKey) await idbDelete('customAudio', old.audioKey).catch(() => {});
+          localDb.splice(prevIdx, 1);
+        }
+        // Keep overrides clean (no duplicate local mode entry)
+        if (overrides[bindTrackInfo.uri]?.mode === 'local') {
+          delete overrides[bindTrackInfo.uri];
+          saveOverrides();
+        }
+      }
+
+      localDb.unshift({
+        id,
+        audioKey,
+        title,
+        artists,
+        filename: file.name,
+        size: buffer.byteLength,
+        mime,
+        offsetMs: Number(bindTrackInfo?.offsetMs || 0),
+        uri: bindTrackInfo?.uri || null,
+        addedAt: Date.now(),
+      });
+      added++;
+    }
+
+    saveLocalDb();
+    return added;
+  }
+
+  async function removeFromLocalDb(id) {
+    const idx = localDb.findIndex(x => x.id === id);
+    if (idx === -1) return;
+    const item = localDb[idx];
+    if (item.audioKey) await idbDelete('customAudio', item.audioKey).catch(() => {});
+    if (item.uri && overrides[item.uri]?.audioKey === item.audioKey) {
+      delete overrides[item.uri];
+      saveOverrides();
+    }
+    localDb.splice(idx, 1);
+    saveLocalDb();
+  }
+
+  function matchLocalDb({ uri, title, artists }) {
+    if (!localDb.length) return null;
+    // 1. Exact Spotify URI bind always wins
+    if (uri) {
+      const exact = localDb.find(x => x.uri === uri);
+      if (exact) return exact;
+    }
+    if (!title) return null;
+
+    // 2. Match by Title + Artist (or exact title if local entry has no artist specified)
+    let best = null;
+    let bestScore = -1;
+    for (const item of localDb) {
+      const tScore = titlesMatch(title, item.title, '');
+      if (tScore <= 0) continue;
+      let aScore = 0;
+      if (item.artists && item.artists.length) {
+        aScore = artistsScore(artists, item.artists);
+        if (aScore < 55) continue;
+      } else {
+        if (tScore < 95) continue;
+        aScore = 60;
+      }
+      const total = tScore + aScore;
+      if (total > bestScore) {
+        bestScore = total;
+        best = item;
+      }
+    }
+    return best;
+  }
+
+  function arrayBufferToBase64(buf) {
+    const bytes = new Uint8Array(buf);
+    const chunk = 0x8000;
+    const parts = [];
+    for (let i = 0; i < bytes.length; i += chunk) {
+      parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunk)));
+    }
+    return btoa(parts.join(''));
+  }
+
+  function base64ToArrayBuffer(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out.buffer;
+  }
+
+  async function exportLocalDbBundle() {
+    if (!localDb.length) {
+      Spicetify.showNotification('Локальная база пуста — нечего экспортировать', true);
+      return;
+    }
+    const entries = [];
+    for (const item of localDb) {
+      const rec = await idbGet('customAudio', item.audioKey).catch(() => null);
+      if (!rec?.buffer) continue;
+      entries.push({
+        title: item.title,
+        artists: item.artists,
+        filename: item.filename,
+        mime: rec.mime || item.mime || 'audio/mpeg',
+        offsetMs: item.offsetMs || 0,
+        uri: item.uri || null,
+        dataBase64: arrayBufferToBase64(rec.buffer),
+      });
+    }
+    const payload = JSON.stringify({
+      format: 'spotcensor-local-db-v1',
+      exportedAt: Date.now(),
+      tracks: entries,
+    });
+    const enc = new TextEncoder().encode(payload);
+    downloadBufferAsFile(enc.buffer, 'application/json', `spotcensor-local-db (${entries.length}).json`);
+    Spicetify.showNotification(`Экспортировано треков: ${entries.length}`);
+  }
+
+  async function importLocalDbBundle(file) {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    if (!parsed || parsed.format !== 'spotcensor-local-db-v1' || !Array.isArray(parsed.tracks)) {
+      throw new Error('Неверный формат файла базы SpotCensor');
+    }
+    let count = 0;
+    for (const t of parsed.tracks) {
+      if (!t.dataBase64) continue;
+      const buffer = base64ToArrayBuffer(t.dataBase64);
+      const id = `ldb_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const audioKey = `localdb_${id}`;
+      const mime = t.mime || sniffAudioMime(buffer, t.filename || '');
+      await idbPut('customAudio', audioKey, { buffer, mime, filename: t.filename || 'track.mp3', savedAt: Date.now() });
+      localDb.unshift({
+        id,
+        audioKey,
+        title: t.title || 'Track',
+        artists: Array.isArray(t.artists) ? t.artists : splitArtists(t.artists || ''),
+        filename: t.filename || 'track.mp3',
+        size: buffer.byteLength,
+        mime,
+        offsetMs: Number(t.offsetMs || 0),
+        uri: t.uri || null,
+        addedAt: Date.now(),
+      });
+      count++;
+    }
+    saveLocalDb();
+    return count;
+  }
+
+  function formatBytesMB(bytes) {
+    if (!bytes) return '';
+    return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
   }
 
   let lastNormPreset = (() => {
@@ -915,7 +1224,24 @@
       };
     }
 
-    // Manual local uploaded file always plays (unless blocked by blacklist above)
+    // Local Database (user's own tracks) always takes priority over FkCensorData
+    const localHit = matchLocalDb({ uri, title, artists });
+    if (localHit) {
+      return {
+        matched: true,
+        source: 'localdb',
+        mode: 'local',
+        localId: localHit.id,
+        audioKey: localHit.audioKey,
+        title: localHit.title || title,
+        artists: localHit.artists?.length ? localHit.artists : splitArtists(artists),
+        offsetMs: Number(custom?.offsetMs ?? localHit.offsetMs ?? 0),
+        listState: lf,
+        override: custom || { updatedAt: localHit.addedAt },
+      };
+    }
+
+    // Legacy direct override local file fallback
     if (custom && custom.mode === 'local' && custom.audioKey) {
       return {
         matched: true,
@@ -2343,7 +2669,9 @@
         ? el('span', {
             className: 'sc-pill green',
             text:
-              match.source === 'custom'
+              match.source === 'localdb'
+                ? 'Моя база (локальный файл)'
+                : match.source === 'custom'
                 ? `Подменено вручную (${match.mode === 'local' ? 'свой файл' : 'FkCensorData'})`
                 : `Автоподмена из FkCensorData (ID ${match.ymTrackId})`,
           })
@@ -2443,17 +2771,18 @@
         );
       }
 
-      if (match.override) {
+      if (match.override || match.localId) {
         actionsRow.appendChild(
           el('button', {
             className: 'sc-btn sc-btn-danger',
-            text: 'Сбросить ручную подмену',
+            text: 'Сбросить подмену',
             onClick: async () => {
+              if (match.localId) await removeFromLocalDb(match.localId);
               const prev = overrides[trackInfo.uri];
               if (prev?.audioKey) await idbDelete('customAudio', prev.audioKey).catch(() => {});
               delete overrides[trackInfo.uri];
               saveOverrides();
-              Spicetify.showNotification('Ручная подмена удалена');
+              Spicetify.showNotification('Подмена удалена');
               evaluateCurrentTrack(true);
               renderTrackModal();
             },
@@ -2473,6 +2802,14 @@
           if (currentMatch && currentTrack?.uri === trackInfo.uri) {
             currentMatch.offsetMs = currentOffset;
             syncAudioToSpotify(true);
+          }
+          if (match.localId) {
+            const loc = localDb.find(x => x.id === match.localId);
+            if (loc) {
+              loc.offsetMs = currentOffset;
+              saveLocalDb();
+              return;
+            }
           }
           const prev = overrides[trackInfo.uri] || {};
           overrides[trackInfo.uri] = {
@@ -2593,22 +2930,13 @@
             uploadBtn.disabled = true;
             uploadBtn.textContent = 'Сохранение...';
             try {
-              const buffer = await file.arrayBuffer();
-              const mime = sniffAudioMime(buffer, file.name);
-              const audioKey = `custom_${trackInfo.uri}`;
-              await idbPut('customAudio', audioKey, { buffer, mime, filename: file.name, savedAt: Date.now() });
-              overrides[trackInfo.uri] = {
-                ...(overrides[trackInfo.uri] || {}),
-                mode: 'local',
-                audioKey,
-                filename: file.name,
+              await addFilesToLocalDb([file], {
+                uri: trackInfo.uri,
                 title: trackInfo.title,
-                artist: trackInfo.artists,
+                artists: trackInfo.artists,
                 offsetMs: Number(match.offsetMs || 0),
-                updatedAt: Date.now(),
-              };
-              saveOverrides();
-              Spicetify.showNotification(`Файл «${file.name}» привязан к треку!`);
+              });
+              Spicetify.showNotification(`Файл «${file.name}» добавлен в Мою базу и привязан к треку!`);
               evaluateCurrentTrack(true);
               renderTrackModal();
             } catch (err) {
@@ -2706,7 +3034,8 @@
       const tabDefs = [
         { id: 'main', label: 'Главная' },
         { id: 'lists', label: `Blacklist / Whitelist` },
-        { id: 'db', label: `База (${dbState.tracksList.length})` },
+        { id: 'local', label: `Моя база (${localDb.length})` },
+        { id: 'db', label: `FkCensor (${dbState.tracksList.length})` },
       ];
       const tabBtns = {};
 
@@ -2882,7 +3211,7 @@
                 'Показывать зелёную метку UNCENSORED рядом с названием трека в нижней панели.'
               ),
               el('div', { className: 'sc-row', style: 'justify-content:space-between;padding-top:4px;' }, [
-                el('span', { className: 'sc-sub', text: `Своих подмен: ${Object.keys(overrides).length}` }),
+                el('span', { className: 'sc-sub', text: `В моей базе: ${localDb.length} треков` }),
                 el('div', { style: 'display:flex;gap:8px;' }, [refreshBtn, clearCacheBtn]),
               ]),
             ])
@@ -3081,6 +3410,246 @@
             }
           }
           contentBox.appendChild(listCard);
+        } else if (activeSettingsTab === 'local') {
+          let localSearchQuery = '';
+          let editingId = null;
+
+          const totalBytes = localDb.reduce((acc, x) => acc + Number(x.size || 0), 0);
+          const hiddenMultiInput = el('input', {
+            type: 'file',
+            accept: 'audio/*,.mp3,.flac,.wav,.ogg,.m4a,.opus',
+            multiple: 'true',
+            style: 'display:none;',
+          });
+          const hiddenCurrentInput = el('input', {
+            type: 'file',
+            accept: 'audio/*,.mp3,.flac,.wav,.ogg,.m4a,.opus',
+            style: 'display:none;',
+          });
+          const hiddenImportInput = el('input', {
+            type: 'file',
+            accept: '.json,application/json',
+            style: 'display:none;',
+          });
+
+          const handleFilesUpload = async (fileList, bindInfo = null) => {
+            if (!fileList || !fileList.length) return;
+            try {
+              const cnt = await addFilesToLocalDb(fileList, bindInfo);
+              Spicetify.showNotification(`Добавлено в Мою базу: ${cnt}`);
+              evaluateCurrentTrack(true);
+              renderSettingsModal();
+            } catch (err) {
+              Spicetify.showNotification(`Ошибка добавления: ${err.message}`, true);
+            }
+          };
+
+          hiddenMultiInput.addEventListener('change', () => {
+            handleFilesUpload(hiddenMultiInput.files, null);
+            hiddenMultiInput.value = '';
+          });
+          hiddenCurrentInput.addEventListener('change', () => {
+            if (currentTrack && hiddenCurrentInput.files?.length) {
+              handleFilesUpload([hiddenCurrentInput.files[0]], currentTrack);
+            }
+            hiddenCurrentInput.value = '';
+          });
+          hiddenImportInput.addEventListener('change', async () => {
+            const f = hiddenImportInput.files?.[0];
+            hiddenImportInput.value = '';
+            if (!f) return;
+            try {
+              const cnt = await importLocalDbBundle(f);
+              Spicetify.showNotification(`Импортировано треков: ${cnt}`);
+              evaluateCurrentTrack(true);
+              renderSettingsModal();
+            } catch (err) {
+              Spicetify.showNotification(`Ошибка импорта: ${err.message}`, true);
+            }
+          });
+
+          const dropzone = withTip(
+            el('div', { className: 'sc-dropzone' }, [
+              el('div', { style: 'font-weight:700;font-size:13px;', text: 'Перетащи сюда .mp3 / .flac / .m4a (можно пачкой) или кликни' }),
+              el('div', { className: 'sc-sub', text: 'ID3-теги и «Артист - Название» определятся сами • приоритет выше FkCensorData' }),
+            ]),
+            'Добавленные треки хранятся локально в Spotify и автоматически подменяют совпавшие треки (приоритет выше общей базы).'
+          );
+          dropzone.addEventListener('click', () => hiddenMultiInput.click());
+          dropzone.addEventListener('dragover', e => {
+            e.preventDefault();
+            dropzone.classList.add('dragover');
+          });
+          dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+          dropzone.addEventListener('drop', e => {
+            e.preventDefault();
+            dropzone.classList.remove('dragover');
+            if (e.dataTransfer?.files?.length) {
+              handleFilesUpload(e.dataTransfer.files, null);
+            }
+          });
+
+          const topActions = el('div', { className: 'sc-row', style: 'justify-content:space-between;' }, [
+            el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;' }, [
+              currentTrack
+                ? withTip(
+                    el('button', {
+                      className: 'sc-btn sc-btn-primary',
+                      text: '+ Подменить текущий трек',
+                      onClick: () => hiddenCurrentInput.click(),
+                    }),
+                    `Выбрать аудиофайл и сразу привязать его к текущему треку («${currentTrack.title}»).`
+                  )
+                : null,
+              withTip(
+                el('button', {
+                  className: 'sc-btn sc-btn-secondary',
+                  text: 'Экспорт',
+                  onClick: () => exportLocalDbBundle(),
+                }),
+                'Сохранить всю твою локальную базу одним .json файлом (для бэкапа или чтобы скинуть другу).'
+              ),
+              withTip(
+                el('button', {
+                  className: 'sc-btn sc-btn-secondary',
+                  text: 'Импорт',
+                  onClick: () => hiddenImportInput.click(),
+                }),
+                'Загрузить .json файл локальной базы от друга или из бэкапа.'
+              ),
+            ]),
+            el('span', {
+              className: 'sc-sub',
+              text: `${localDb.length} шт.${totalBytes ? ' • ' + formatBytesMB(totalBytes) : ''}`,
+            }),
+          ]);
+
+          contentBox.appendChild(
+            el('div', { className: 'sc-card' }, [
+              hiddenMultiInput,
+              hiddenCurrentInput,
+              hiddenImportInput,
+              dropzone,
+              topActions,
+            ])
+          );
+
+          const listCard = el('div', { className: 'sc-card' });
+          const localSearchInput = el('input', {
+            className: 'sc-input',
+            placeholder: 'Поиск по моей базе...',
+          });
+          const localListBox = el('div', { className: 'sc-results', style: 'max-height:240px;' });
+
+          const renderLocalList = () => {
+            localListBox.innerHTML = '';
+            const q = normalizeBase(localSearchQuery, false);
+            const filtered = q
+              ? localDb.filter(it => normalizeBase(`${(it.artists || []).join(' ')} ${it.title} ${it.filename}`, false).includes(q))
+              : localDb;
+
+            if (!filtered.length) {
+              localListBox.appendChild(
+                el('div', {
+                  className: 'sc-sub',
+                  text: localDb.length ? 'Ничего не найдено.' : 'Моя база пока пуста — перетащи сюда MP3/FLAC файлы выше.',
+                })
+              );
+              return;
+            }
+
+            for (const item of filtered) {
+              if (editingId === item.id) {
+                const artIn = el('input', { className: 'sc-input', style: 'flex:1;', placeholder: 'Артист', value: (item.artists || []).join(', ') });
+                const titIn = el('input', { className: 'sc-input', style: 'flex:1;', placeholder: 'Название трека', value: item.title || '' });
+                const saveEdit = () => {
+                  item.artists = splitArtists(artIn.value);
+                  item.title = titIn.value.trim() || item.title;
+                  saveLocalDb();
+                  editingId = null;
+                  evaluateCurrentTrack(true);
+                  renderLocalList();
+                };
+                artIn.addEventListener('keydown', e => { if (e.key === 'Enter') saveEdit(); });
+                titIn.addEventListener('keydown', e => { if (e.key === 'Enter') saveEdit(); });
+
+                localListBox.appendChild(
+                  el('div', { className: 'sc-result-item', style: 'flex-direction:column;align-items:stretch;gap:6px;' }, [
+                    el('div', { className: 'sc-row' }, [artIn, titIn]),
+                    el('div', { className: 'sc-row', style: 'justify-content:flex-end;' }, [
+                      el('button', { className: 'sc-btn sc-btn-secondary', style: 'padding:4px 10px;font-size:12px;', text: 'Отмена', onClick: () => { editingId = null; renderLocalList(); } }),
+                      el('button', { className: 'sc-btn sc-btn-primary', style: 'padding:4px 10px;font-size:12px;', text: 'Сохранить', onClick: saveEdit }),
+                    ]),
+                  ])
+                );
+                continue;
+              }
+
+              const extLbl = (item.filename?.split('.').pop() || 'audio').toUpperCase();
+              const subParts = [(item.artists || []).join(', ') || 'Без артиста', extLbl];
+              if (item.size) subParts.push(formatBytesMB(item.size));
+              if (item.uri) subParts.push('привязан к треку');
+
+              localListBox.appendChild(
+                el('div', { className: 'sc-result-item' }, [
+                  el('div', { style: 'min-width:0;flex:1;' }, [
+                    el('div', { className: 'sc-truncate', style: 'font-weight:600;font-size:13px;', text: item.title || item.filename }),
+                    el('div', { className: 'sc-truncate sc-sub', text: subParts.join(' • ') }),
+                  ]),
+                  el('div', { style: 'display:flex;gap:6px;flex-shrink:0;' }, [
+                    withTip(
+                      el('button', {
+                        className: 'sc-btn sc-btn-secondary',
+                        style: 'padding:4px 10px;font-size:12px;',
+                        text: '▶',
+                        onClick: () => {
+                          playStandalone(
+                            { matched: true, mode: 'local', source: 'localdb', audioKey: item.audioKey },
+                            { title: item.title, artists: (item.artists || []).join(', ') }
+                          );
+                        },
+                      }),
+                      'Прослушать этот локальный файл.'
+                    ),
+                    withTip(
+                      el('button', {
+                        className: 'sc-btn sc-btn-secondary',
+                        style: 'padding:4px 10px;font-size:12px;',
+                        text: '✎',
+                        onClick: () => {
+                          editingId = item.id;
+                          renderLocalList();
+                        },
+                      }),
+                      'Изменить артиста и название для автоподбора.'
+                    ),
+                    withTip(
+                      el('button', {
+                        className: 'sc-btn sc-btn-danger',
+                        style: 'padding:4px 10px;font-size:12px;',
+                        text: '✕',
+                        onClick: async () => {
+                          await removeFromLocalDb(item.id);
+                          evaluateCurrentTrack(true);
+                          renderSettingsModal();
+                        },
+                      }),
+                      'Удалить трек из локальной базы.'
+                    ),
+                  ]),
+                ])
+              );
+            }
+          };
+
+          localSearchInput.addEventListener('input', () => {
+            localSearchQuery = localSearchInput.value;
+            renderLocalList();
+          });
+          listCard.appendChild(localSearchInput);
+          listCard.appendChild(localListBox);
+          contentBox.appendChild(listCard);
+          renderLocalList();
         } else if (activeSettingsTab === 'db') {
           const quickCard = el('div', { className: 'sc-card' }, [
             el('div', { className: 'sc-title-sm', text: 'Поиск по базе FkCensorData' }),

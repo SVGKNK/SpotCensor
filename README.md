@@ -1,6 +1,6 @@
 # SpotCensor
 
-[![Version](https://img.shields.io/badge/version-2.4.1-1ed760?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-2.5.0-1ed760?style=flat-square)](#)
 [![Spicetify](https://img.shields.io/badge/Spicetify-Extension-1ed760?style=flat-square)](https://github.com/spicetify/cli)
 [![Platform](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-Desktop-2196F3?style=flat-square)](#)
 [![License](https://img.shields.io/badge/license-MIT-8A2BE2?style=flat-square)](LICENSE)
@@ -19,6 +19,7 @@
 * **100% автономно внутри Spotify** — один файл `spotcensor.js`. Открыл Spotify → уже работает.
 * **Готовая база на 3 300+ треков** — автоматически подтягивает и матчит базу сообщества [FkCensorData](https://github.com/fcensor-data/FkCensorData) (от проекта [F_ckCensor](https://github.com/S4YN3X/F_ckCensor)).
 * **Встроенный WASM AAC/fMP4 декодер (FAAD2)** — проигрывает не только MP3/FLAC/OGG/WAV, но и `ftypdash`/M4A треки, кодек для которых вырезан в браузерном движке Spotify.
+* **Локальная база («Моя база»)** — перетаскивай пачкой `.mp3` / `.flac` / `.m4a` прямо в окно Spotify: ID3-теги и `Артист - Название` читаются сами, треки автоматически подхватываются с приоритетом выше `FkCensorData`, есть inline-редактирование, прослушка и **Экспорт / Импорт** одним файлом для друзей.
 * **Blacklist / Whitelist** — гибкий фильтр подмен по трекам и артистам: либо подменять всё кроме Blacklist, либо только треки/артистов из Whitelist, добавление в 1 клик через ПКМ.
 * **Авто-выравнивание громкости под Spotify** — встроенный WebAudio-нормализатор (переключатель + `Тише / Норма / Громче` + плавная подстройка в дБ) и совпадение кривой ползунка громкости Spotify. Настройки самого Spotify трогать не нужно.
 * **Предзагрузка следующего трека** — заранее подгружает ровно 1 следующий трек из очереди, чтобы переключение шло без лага.
