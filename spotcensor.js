@@ -88,27 +88,34 @@
       .main-trackCreditsModal-mainSection:has(.sc-modal) {
         display: flex !important;
         flex-direction: column !important;
+        overflow: hidden !important;
+        padding-bottom: 20px !important;
       }
       .sc-modal {
         font-family: var(--font-family, inherit);
         color: var(--spice-text, #fff);
         display: flex;
         flex-direction: column;
-        gap: 14px;
+        gap: 12px;
         min-width: 480px;
         max-width: 100%;
         flex: 1;
         min-height: 0;
-        height: 100%;
+        height: calc(78vh - 108px);
+        max-height: 620px;
+        overflow: hidden;
       }
       .sc-card-fill {
         flex: 1;
         min-height: 0;
+        overflow: hidden;
       }
       .sc-results-fill {
         flex: 1;
-        min-height: 220px;
+        min-height: 120px;
         max-height: none !important;
+        overflow-y: auto;
+        padding-right: 4px;
       }
       .sc-card {
         background: rgba(255, 255, 255, 0.05);
